@@ -1,0 +1,39 @@
+# =============================================================================
+# pyproject.toml: the "recipe" for the BEAT app
+# =============================================================================
+# This file tells Python what the app is called, which version it is, and
+# which libraries (packages) it needs. It plays the same role as the
+# DESCRIPTION file of an R package.
+#
+# You normally never edit this file. It is read when you type
+#     .venv\Scripts\python -m pip install -e .
+# in the terminal, which installs every library listed under "dependencies"
+# into this project's private package folder (.venv).
+#
+# Lines starting with # are comments (like % in MATLAB): Python ignores them.
+# =============================================================================
+
+[project]
+name = "beat"
+version = "6.0.0.dev0"            # "dev" = still being built; becomes 6.0.0 at release
+description = "BEAT: Biologging ECG Analysis Tool. Semi-automated R-wave detection and interactive review for ECG tag data."
+authors = [{ name = "Cameron Nemeth", email = "ncnemeth@hawaii.edu" }]
+requires-python = ">=3.10"        # oldest Python version BEAT will run on
+
+# The libraries BEAT needs (installed automatically). What each one does:
+dependencies = [
+    "numpy",                      # number arrays and maths (like MATLAB's arrays)
+    "scipy",                      # filters and peak finding (like the Signal Processing Toolbox)
+    "pandas",                     # tables, reading and writing the CSV sheets
+    "numba",                      # makes slow loops fast (used by the detector's rhythm chain)
+    "PySide6",                    # Qt: windows, tabs, buttons, popups
+    "pyqtgraph>=0.14",            # fast interactive plots (drag, zoom) on top of Qt
+]
+
+# --- Technical settings for the installer (no need to read further) ----------
+[build-system]
+requires = ["setuptools>=64"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools.packages.find]
+include = ["beat*"]               # the app's code lives in the "beat" folder
