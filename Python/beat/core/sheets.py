@@ -88,3 +88,43 @@ def read_settings_sheet(file):
             continue                   # any other column is ignored
         vals[field] = text_to_setting(txt)
     return vals
+
+
+def species_ranges(project_dir, species, deployment, fields):
+    """For each setting in fields, text such as 'species: 15-20 (n=3)': the
+    range of values used for this species in OTHER deployments, read from
+    HeartRate_Reference_Settings.csv (n = number of deployments). Shown on
+    the tuning tabs. 'species: none yet' if there are none.
+    (v5.0: speciesRanges)"""
+    import os
+    txt = {f: "species: none yet" for f in fields}
+    ref_file = os.path.join(project_dir, "HeartRate_Reference_Settings.csv")
+    if not os.path.isfile(ref_file) or not species:
+        return txt
+    with open(ref_file, newline="", encoding="utf-8-sig") as f:
+        rows = list(csv.reader(f))
+    if len(rows) < 2:
+        return txt
+    head = [h.strip() for h in rows[0]]
+    if "Species" not in head or "Deployment" not in head:
+        return txt
+    sc, dc = head.index("Species"), head.index("Deployment")
+    same = [r for r in rows[1:]
+            if len(r) > max(sc, dc) and r[sc].strip().lower() == str(species).lower()
+            and r[dc].strip() != deployment]            # same species, other deployments
+    for field in fields:
+        name = "settings." + field
+        if name not in head or not same:
+            continue
+        col = head.index(name)
+        vals = []
+        for r in same:
+            v = text_to_setting(r[col]) if col < len(r) else None
+            if isinstance(v, (int, float)) and not isinstance(v, bool):
+                vals.append(float(v))
+        if not vals:
+            continue
+        lo, hi = min(vals), max(vals)
+        rng = f"{lo:g}" if lo == hi else f"{lo:g}-{hi:g}"
+        txt[field] = f"species: {rng} (n={len(vals)})"
+    return txt

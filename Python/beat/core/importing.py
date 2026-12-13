@@ -245,6 +245,22 @@ def _read_columns(raw_path, layout, wanted):
     return out, stopped_early
 
 
+def cache_path(project_dir, deployment, settings):
+    """Full path of the deployment's quick-load copy (it may not exist yet)."""
+    raw_path = find_raw_file(project_dir, deployment, settings["rawFile"])
+    return os.path.join(os.path.dirname(raw_path), f"{deployment}_imported_python.npz")
+
+
+def raw_newer_than_copy(project_dir, deployment, settings):
+    """True if a quick-load copy exists but the raw file was modified after
+    it was saved. The app then asks whether to re-import (as v5.0 does)
+    BEFORE the import starts, because popups can only be shown by the
+    window itself, not by the background import."""
+    raw_path = find_raw_file(project_dir, deployment, settings["rawFile"])
+    cache = cache_path(project_dir, deployment, settings)
+    return os.path.isfile(cache) and os.path.getmtime(raw_path) > os.path.getmtime(cache)
+
+
 # =============================================================================
 # The import itself
 # =============================================================================

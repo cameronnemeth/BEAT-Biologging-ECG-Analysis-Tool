@@ -1,0 +1,242 @@
+# =============================================================================
+# beat/trace_view.py: the stacked trace panels used by every tab
+# =============================================================================
+# Replaces these local functions of BEAT.m v5.0:
+#   panelLayout, addStrips, setTimeOnlyNavigation, keepYFitted,
+#   fitToVisible, fitYAxis, refreshTraces, minMaxDecimate
+#
+# A TraceView is a stack of panels sharing one time axis: thin strips on
+# top (acceleration, depth) and a tall main panel (ECG) at the bottom.
+# Navigation, as in v5.0 (and as tested in tests/try_navigation.py):
+#   drag = move along time, scroll = zoom in time (never up/down),
+#   each panel's y-axis always fits the visible data with a 5% margin.
+# Long traces are drawn fast: only the visible part, and each pixel column
+# as its min and max (same idea as v5.0's minMaxDecimate).
+#
+# Vertical lines (e.g. tag on/off) can be added across every panel, and
+# clicks on the plot can be caught (e.g. for "Set on plot").
+# =============================================================================
+
+import numpy as np
+import pyqtgraph as pg
+from PySide6.QtCore import Signal
+
+# White background and black axes, like MATLAB. antialias = smooth lines.
+pg.setConfigOptions(background="w", foreground="k", antialias=True)
+
+
+class TraceView(pg.GraphicsLayoutWidget):
+    """A stack of time-linked trace panels.
+
+    "class TraceView(pg.GraphicsLayoutWidget)" means: a TraceView is a
+    pyqtgraph plot area with extra abilities added below. Each "def" inside
+    a class is a function that belongs to it ("method"); "self" is the
+    object itself (MATLAB's obj in a class method).
+    """
+
+    # A "signal" is a message the view sends out when something happens;
+    # other code connects a function to it (like a MATLAB callback).
+    plot_clicked = Signal(float)          # left-click on any panel: the time (s)
+
+    def __init__(self, parent=None):
+        super().__init__(parent)          # set up the pyqtgraph part first
+        self.t = np.array([])             # time (s) of every sample
+        self.panels = []                  # list of (plot, data) pairs, top to bottom
+        self.curves = []                  # the drawn line of each panel
+        self.vlines = {}                  # name -> list of lines (one per panel)
+        self.scene().sigMouseClicked.connect(self._on_click)
+
+    # -------------------------------------------------------------------------
+    def set_traces(self, t, traces):
+        """Draws the traces. t = time (s); traces = list of
+        (label, values, kind) or (label, values, kind, color) from top to
+        bottom. kind is 'strip' (thin panel), 'depth' (thin, deeper =
+        lower), 'main' (tall) or 'secondary' (medium, e.g. the raw ECG
+        above the filtered ECG on the Filter tab). color defaults to black, e.g. 'r' or
+        (204, 0, 0) for red. The time axis is labelled on the bottom panel."""
+        self.clear()
+        self.panels, self.vlines, self.curves = [], {}, []
+        self.t = np.asarray(t, dtype=float)
+        first = None
+        for row, trace in enumerate(traces):
+            label, y, kind = trace[:3]
+            color = trace[3] if len(trace) > 3 else "k"
+            y = np.asarray(y, dtype=float)
+            p = self.addPlot(row=row, col=0)
+            curve = p.plot(self.t, y, pen=pg.mkPen(color, width=1), connect="finite")
+            p.setDownsampling(auto=True, mode="peak")   # min/max per pixel
+            p.setClipToView(True)                       # draw only what is visible
+            p.setMouseEnabled(x=True, y=False)          # drag/scroll: time only
+            p.setMenuEnabled(False)                     # no right-click menu
+            p.hideButtons()
+            p.setLabel("left", label)
+            p.getAxis("bottom").enableAutoSIPrefix(False)   # 26000 s, not "26 ks"
+            p.getAxis("left").setWidth(60)              # line the panels up
+            p.getViewBox().setLimits(xMin=self.t[0], xMax=self.t[-1])
+            if kind == "depth":
+                p.invertY(True)                         # deeper = lower on the plot
+            if kind in ("main", "secondary"):
+                p.showGrid(x=True, y=True, alpha=0.15)
+            if row == len(traces) - 1:
+                p.setLabel("bottom", "Time (s)")       # time label on the bottom panel only
+            if first is None:
+                first = p
+            else:
+                p.setXLink(first)                       # all panels move together
+            stretch = {"main": 4, "secondary": 2}.get(kind, 1)   # relative panel heights
+            self.ci.layout.setRowStretchFactor(row, stretch)
+            self.panels.append((p, y))
+            self.curves.append(curve)
+        self.main_plot = self.panels[-1][0]
+        self.main_plot.getViewBox().sigXRangeChanged.connect(self.fit_y)
+
+    def update_trace(self, index, y):
+        """Replaces the data of panel number index (0 = top panel), e.g. the
+        filtered ECG after the filter settings change, keeping the view."""
+        y = np.asarray(y, dtype=float)
+        self.curves[index].setData(self.t, y, connect="finite")
+        self.panels[index] = (self.panels[index][0], y)
+        self.fit_y()
+
+    def show_range(self, x0, x1):
+        """Shows the time range x0..x1 (s)."""
+        self.main_plot.setXRange(x0, x1, padding=0)
+        self.fit_y()
+
+    def view_range(self):
+        """The visible time range (x0, x1) in s."""
+        return tuple(self.main_plot.getViewBox().viewRange()[0])
+
+    # -------------------------------------------------------------------------
+    def fit_y(self, *args):
+        """Fits each panel's y-axis to the data in the visible time range,
+        with a 5% margin (v5.0: fitToVisible / fitYAxis). Uses the full
+        data, so no peak is ever cut off. (*args: ignores whatever the
+        signal that calls this function passes along.)"""
+        if not self.panels:
+            return
+        x0, x1 = self.view_range()
+        i0, i1 = np.searchsorted(self.t, [x0, x1])
+        for p, y in self.panels:
+            seg = y[max(i0 - 1, 0):i1 + 1]
+            if seg.size == 0 or np.all(np.isnan(seg)):
+                continue
+            lo, hi = float(np.nanmin(seg)), float(np.nanmax(seg))
+            if hi == lo:                                # flat: avoid zero height
+                lo, hi = lo - 1, hi + 1
+            pad = 0.05 * (hi - lo)
+            p.setYRange(lo - pad, hi + pad, padding=0)
+
+    # -------------------------------------------------------------------------
+    def set_vline(self, name, x, color, label="", movable=False, on_moved=None):
+        """Draws (or moves) a vertical line called name at time x on every
+        panel, e.g. the green tag-on line. x = None removes it.
+        movable=True lets the user drag it; on_moved(x) is then called when
+        the drag ends (with the line's new time)."""
+        if x is None:
+            self.remove_vline(name)
+            return
+        if name in self.vlines:                         # already there: just move it
+            for line in self.vlines[name]:
+                line.blockSignals(True)
+                line.setValue(x)
+                line.blockSignals(False)
+            return
+        lines = []
+        for k, (p, _) in enumerate(self.panels):
+            line = pg.InfiniteLine(
+                pos=x, angle=90, movable=movable,
+                pen=pg.mkPen(color, width=2),
+                hoverPen=pg.mkPen(color, width=4),     # thicker when the mouse is on it
+                label=label if k == 0 else None,        # label on the top panel only
+                labelOpts={"position": 0.9, "color": color, "fill": (255, 255, 255, 200)})
+            p.addItem(line)
+            lines.append(line)
+        self.vlines[name] = lines
+
+        # Dragging one line moves its copies on the other panels too
+        def follow(moved):
+            for other in lines:
+                if other is not moved:
+                    other.blockSignals(True)
+                    other.setValue(moved.value())
+                    other.blockSignals(False)
+        for line in lines:
+            line.sigPositionChanged.connect(follow)
+            if on_moved is not None:
+                line.sigPositionChangeFinished.connect(lambda ln: on_moved(ln.value()))
+
+    def remove_vline(self, name):
+        """Removes the line called name from every panel."""
+        for (p, _), line in zip(self.panels, self.vlines.pop(name, [])):
+            p.removeItem(line)
+
+    def snap(self, x):
+        """The time of the sample nearest to x (s)."""
+        i = int(np.clip(np.searchsorted(self.t, x), 1, len(self.t) - 1))
+        return float(self.t[i - 1] if x - self.t[i - 1] <= self.t[i] - x else self.t[i])
+
+    # -------------------------------------------------------------------------
+    def _on_click(self, event):
+        """A click anywhere in the view: if it was a left-click inside a
+        panel, send out plot_clicked with the time clicked. (A drag is not
+        a click, so dragging to move along time does not trigger this.)"""
+        if event.button() != 1 or not self.panels:     # 1 = left button
+            return
+        pos = event.scenePos()
+        for p, _ in self.panels:
+            vb = p.getViewBox()
+            if vb.sceneBoundingRect().contains(pos):
+                self.plot_clicked.emit(vb.mapSceneToView(pos).x())
+                return
+
+
+# =============================================================================
+# Acceleration / depth strips, with "Show" check boxes
+# =============================================================================
+from PySide6.QtWidgets import QCheckBox, QHBoxLayout, QLabel, QWidget   # noqa: E402
+
+
+def strip_traces(data, show_acc=True, show_depth=True):
+    """The thin strips for the top of a TraceView: acceleration (AccX/Y/Z)
+    and depth, if the deployment has them and they are switched on."""
+    traces = []
+    if show_acc:
+        for axis in ("X", "Y", "Z"):
+            if "Acc" + axis in data:
+                traces.append((f"Acc {axis}", data["Acc" + axis].to_numpy(), "strip"))
+    if show_depth and "Depth" in data and not data["Depth"].isna().all():
+        traces.append(("Depth", data["Depth"].to_numpy(), "depth"))
+    return traces
+
+
+class StripToggles(QWidget):
+    """'Show: [x] Acceleration [x] Depth' check boxes. Only the strips the
+    deployment actually has are offered. Switching one off removes it, and
+    the ECG panels grow to fill the space."""
+
+    changed = Signal()
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        row = QHBoxLayout(self)
+        row.setContentsMargins(0, 0, 0, 0)
+        row.addWidget(QLabel("Show:"))
+        self.acc = QCheckBox("Acceleration")
+        self.depth = QCheckBox("Depth")
+        for box in (self.acc, self.depth):
+            box.setChecked(True)
+            box.toggled.connect(lambda checked: self.changed.emit())
+            row.addWidget(box)
+        row.addStretch()
+
+    def offer(self, data):
+        """Shows only the boxes for strips this deployment has."""
+        has_acc = any("Acc" + a in data for a in ("X", "Y", "Z"))
+        has_depth = "Depth" in data and not data["Depth"].isna().all()
+        self.acc.setVisible(has_acc)
+        self.depth.setVisible(has_depth)
+        self.setVisible(has_acc or has_depth)
+
+    def strips(self, data):
+        return strip_traces(data, self.acc.isChecked(), self.depth.isChecked())
