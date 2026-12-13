@@ -28,14 +28,16 @@ from beat.core.sheets import (SETUP_STEPS, read_settings_sheet, species_hr_bound
                               species_starting_values, write_settings_sheet)
 from beat.core.defaults import DETECTION_DEFAULTS, FILTER_DEFAULTS, with_defaults
 from beat.core.filtering import crop_to_tag_on
+from beat.core import review
 from beat.tabs.detection_tab import DetectionTab
+from beat.tabs.review_tab import ReviewTab
 from beat.tabs.filter_tab import FilterTab
 from beat.tabs.overview_tab import OverviewTab
 from beat.tabs.setup_tab import SetupTab, settings_sheet
 
 TAB_NAMES = ["Setup", "Deployment overview", "Filter", "Automatic detection",
              "Review", "Extreme beats"]
-SETUP, OVERVIEW, FILTER, DETECTION = 0, 1, 2, 3   # tab positions (Python counts from 0)
+SETUP, OVERVIEW, FILTER, DETECTION, REVIEW = 0, 1, 2, 3, 4   # tab positions (from 0)
 
 
 @dataclass
@@ -94,7 +96,9 @@ class MainWindow(QMainWindow):
         self.tabs.addTab(self.filter, TAB_NAMES[FILTER])
         self.detection = DetectionTab()
         self.tabs.addTab(self.detection, TAB_NAMES[DETECTION])
-        for name in TAB_NAMES[4:]:                       # placeholders for later stages
+        self.review = ReviewTab()
+        self.tabs.addTab(self.review, TAB_NAMES[REVIEW])
+        for name in TAB_NAMES[5:]:                       # placeholders for later stages
             later = QLabel(f"The {name} tab is added in a later stage of the Python version.")
             later.setAlignment(Qt.AlignCenter)
             self.tabs.addTab(later, name)
@@ -245,6 +249,32 @@ class MainWindow(QMainWindow):
         self.tabs.setCurrentIndex(OVERVIEW)
         if step in ("tags", "filter", "detection"):
             self._resume()
+        elif step == "review":
+            self._open_review()
+
+    def _open_review(self):
+        """A deployment set up before (e.g. reviewed in MATLAB): straight to
+        the Review tab with its saved beats, as v5.0 does for an existing
+        deployment. With no saved review yet, it stops at Automatic
+        detection instead (the review then starts from the detections)."""
+        dep = self.deployment
+        on, off = dep.settings.get("tagOnTime"), dep.settings.get("tagOffTime")
+        if on is None or off is None:
+            return
+        self._tags_accepted(on, off, save=False)        # crop + filter (recorded values)
+        dep.filtered = self.filter.filtered
+        file = review.heartbeats_file(dep.project_dir, dep.name)
+        if not os.path.isfile(file):
+            self._filter_applied(self.filter.values(), self.filter.filtered, save=False)
+            return
+        try:
+            beats = review.load_heartbeats(file)
+        except Exception as err:
+            self._show_error("Could not read the saved review.", str(err), traceback.format_exc())
+            return
+        self.review.load(dep, dep.tagged, dep.filtered, beats, "saved review")
+        self.tabs.setTabEnabled(REVIEW, True)
+        self.tabs.setCurrentIndex(REVIEW)
 
     def _import_failed(self, message, details):
         name = self.pending[1]
@@ -328,12 +358,13 @@ class MainWindow(QMainWindow):
         dep.settings.update(values)
         self._save_progress("detection")
         dep.beats = beats
-        QMessageBox.information(
-            self, "Detection applied",
-            f"{len(beats)} beats detected (heart rate {values['minHR']:g}-{values['maxHR']:g} "
-            f"bpm, strictness {values['strictness']:g}, shape cut-off "
-            f"{values['shapeCutoff']:g}).\n\n"
-            "(Python version: the Review tab is added in the next stage.)")
+        # The review starts from the automatic detections: all red, with the
+        # pre-placed x's (v5.0), then any gap longer than Min HR allows -> x
+        start = review.from_detection(beats["Time"].to_numpy(), dep.settings)
+        start.no_prior, _ = review.enforce_min_hr(start.time, start.no_prior, dep.settings["minHR"])
+        self.review.load(dep, dep.tagged, dep.filtered, start, "starting from the automatic detections")
+        self.tabs.setTabEnabled(REVIEW, True)
+        self.tabs.setCurrentIndex(REVIEW)
 
     # -------------------------------------------------------------------------
     def _confirm_write(self, path):
