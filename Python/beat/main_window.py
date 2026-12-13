@@ -25,14 +25,16 @@ from PySide6.QtWidgets import (QHBoxLayout, QLabel, QMainWindow, QMenu, QMessage
 from beat import __version__, preferences
 from beat.core.importing import import_data, raw_newer_than_copy
 from beat.core.sheets import read_settings_sheet
+from beat.core.defaults import with_defaults
 from beat.core.filtering import crop_to_tag_on
+from beat.tabs.detection_tab import DetectionTab
 from beat.tabs.filter_tab import FilterTab
 from beat.tabs.overview_tab import OverviewTab
 from beat.tabs.setup_tab import SetupTab, settings_sheet
 
 TAB_NAMES = ["Setup", "Deployment overview", "Filter", "Automatic detection",
              "Review", "Extreme beats"]
-SETUP, OVERVIEW, FILTER = 0, 1, 2   # positions of the tabs (Python counts from 0)
+SETUP, OVERVIEW, FILTER, DETECTION = 0, 1, 2, 3   # tab positions (Python counts from 0)
 
 
 @dataclass
@@ -48,6 +50,7 @@ class Deployment:
     recorded: dict = field(default_factory=dict)   # the values in the settings sheet, unchanged
     tagged: pd.DataFrame = None # the tag-on period (cropped data)
     filtered: object = None     # the filtered ECG of the tag-on period
+    beats: pd.DataFrame = None  # the automatically detected beats
 
 
 class ImportThread(QThread):
@@ -86,7 +89,9 @@ class MainWindow(QMainWindow):
         self.tabs.addTab(self.overview, TAB_NAMES[OVERVIEW])
         self.filter = FilterTab()
         self.tabs.addTab(self.filter, TAB_NAMES[FILTER])
-        for name in TAB_NAMES[3:]:                       # placeholders for later stages
+        self.detection = DetectionTab()
+        self.tabs.addTab(self.detection, TAB_NAMES[DETECTION])
+        for name in TAB_NAMES[4:]:                       # placeholders for later stages
             later = QLabel(f"The {name} tab is added in a later stage of the Python version.")
             later.setAlignment(Qt.AlignCenter)
             self.tabs.addTab(later, name)
@@ -123,6 +128,7 @@ class MainWindow(QMainWindow):
         self.setup.open_requested.connect(self.open_deployment)
         self.overview.continued.connect(self._tags_accepted)
         self.filter.applied.connect(self._filter_applied)
+        self.detection.applied.connect(self._detection_applied)
         self.tabs.currentChanged.connect(self._tab_shown)
 
         # --- Window size and position from last time --------------------------------
@@ -192,7 +198,7 @@ class MainWindow(QMainWindow):
 
     def _imported(self, result):
         project_dir, name, settings = self.pending
-        self.deployment = Deployment(project_dir, name, settings, result.data,
+        self.deployment = Deployment(project_dir, name, with_defaults(settings), result.data,
                                      result.fs, result.info, result.warnings,
                                      recorded=dict(settings))
         print(f"\n{name}\n{result.info}")                 # also in the Console, for checking
@@ -231,16 +237,28 @@ class MainWindow(QMainWindow):
         self.tabs.setCurrentIndex(FILTER)
 
     def _filter_applied(self, values, filtered):
-        """Apply & continue on the Filter tab."""
+        """Apply & continue on the Filter tab: go to Automatic detection
+        (coming back later and changing the filter updates it)."""
         dep = self.deployment
+        returning = self.tabs.isTabEnabled(DETECTION)
         dep.settings.update(values)                      # kept in memory only for now
         dep.filtered = filtered
+        self.detection.load(dep, dep.tagged, filtered, keep_view=returning)
+        self.tabs.setTabEnabled(DETECTION, True)
+        self.tabs.setCurrentIndex(DETECTION)
+
+    def _detection_applied(self, values, beats):
+        """Apply & continue on the Automatic detection tab."""
+        dep = self.deployment
+        dep.settings.update(values)                      # kept in memory only for now
+        dep.beats = beats
         QMessageBox.information(
-            self, "Filter applied",
-            f"Filter: {values['highPassHz']:g}-{values['lowPassHz']:g} Hz, order "
-            f"{values['filterOrder']}, inverted: {'yes' if values['invertECG'] else 'no'}.\n\n"
-            "(Python version, stage c: nothing is saved yet, and the Automatic detection "
-            "tab is added in the next stage.)")
+            self, "Detection applied",
+            f"{len(beats)} beats detected (heart rate {values['minHR']:g}-{values['maxHR']:g} "
+            f"bpm, strictness {values['strictness']:g}, shape cut-off "
+            f"{values['shapeCutoff']:g}).\n\n"
+            "(Python version, stage d: nothing is saved yet, and the Review tab is added "
+            "in the next stage.)")
 
     # -------------------------------------------------------------------------
     def _show_error(self, title, message, details):

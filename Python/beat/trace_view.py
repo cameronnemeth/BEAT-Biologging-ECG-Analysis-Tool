@@ -43,6 +43,7 @@ class TraceView(pg.GraphicsLayoutWidget):
         self.t = np.array([])             # time (s) of every sample
         self.panels = []                  # list of (plot, data) pairs, top to bottom
         self.curves = []                  # the drawn line of each panel
+        self.markers = {}                 # name -> markers drawn on the main panel
         self.vlines = {}                  # name -> list of lines (one per panel)
         self.scene().sigMouseClicked.connect(self._on_click)
 
@@ -55,7 +56,7 @@ class TraceView(pg.GraphicsLayoutWidget):
         above the filtered ECG on the Filter tab). color defaults to black, e.g. 'r' or
         (204, 0, 0) for red. The time axis is labelled on the bottom panel."""
         self.clear()
-        self.panels, self.vlines, self.curves = [], {}, []
+        self.panels, self.vlines, self.curves, self.markers = [], {}, [], {}
         self.t = np.asarray(t, dtype=float)
         first = None
         for row, trace in enumerate(traces):
@@ -98,6 +99,21 @@ class TraceView(pg.GraphicsLayoutWidget):
         self.panels[index] = (self.panels[index][0], y)
         self.fit_y()
 
+    def set_markers(self, name, x, y, color, size=7, gap_pct=5):
+        """Draws (or replaces) round markers called name on the bottom
+        (main) panel, e.g. red circles on the detected beats. Each marker
+        sits gap_pct % of the visible trace height ABOVE its y value, so
+        the gap looks the same at any zoom (v5.0: markerGapPct = 5)."""
+        old = self.markers.pop(name, None)
+        if old is not None:
+            self.main_plot.removeItem(old[0])
+        x, y = np.asarray(x, float), np.asarray(y, float)
+        item = self.main_plot.plot(x, y, pen=None, symbol="o", symbolSize=size,
+                                   symbolBrush=pg.mkBrush(color), symbolPen=pg.mkPen(color))
+        item.setClipToView(True)                  # only draw the ones in view
+        self.markers[name] = (item, x, y, gap_pct)
+        self.fit_y()
+
     def show_range(self, x0, x1):
         """Shows the time range x0..x1 (s)."""
         self.main_plot.setXRange(x0, x1, padding=0)
@@ -122,6 +138,16 @@ class TraceView(pg.GraphicsLayoutWidget):
             if seg.size == 0 or np.all(np.isnan(seg)):
                 continue
             lo, hi = float(np.nanmin(seg)), float(np.nanmax(seg))
+            if p is self.main_plot and self.markers:
+                # Markers sit a fixed share of the visible height above their
+                # peaks; the y-axis then fits the trace AND the markers
+                rng = hi - lo if hi > lo else 1.0
+                for item, mx, my, gap in self.markers.values():
+                    lifted = my + gap / 100 * rng
+                    item.setData(mx, lifted)
+                    vis = lifted[(mx >= x0) & (mx <= x1)]
+                    if vis.size:
+                        lo, hi = min(lo, float(np.nanmin(vis))), max(hi, float(np.nanmax(vis)))
             if hi == lo:                                # flat: avoid zero height
                 lo, hi = lo - 1, hi + 1
             pad = 0.05 * (hi - lo)
@@ -206,7 +232,7 @@ def strip_traces(data, show_acc=True, show_depth=True):
             if "Acc" + axis in data:
                 traces.append((f"Acc {axis}", data["Acc" + axis].to_numpy(), "strip"))
     if show_depth and "Depth" in data and not data["Depth"].isna().all():
-        traces.append(("Depth", data["Depth"].to_numpy(), "depth"))
+        traces.append(("Depth (m)", data["Depth"].to_numpy(), "depth"))
     return traces
 
 

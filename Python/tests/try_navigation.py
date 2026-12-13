@@ -91,7 +91,7 @@ def make_panel(row, y, label, invert=False):
 
 panels = []                                     # (plot, its data) pairs, for the y-fit
 if has_depth:
-    p_depth = make_panel(0, depth, "Depth", invert=True)
+    p_depth = make_panel(0, depth, "Depth (m)", invert=True)
     panels.append((p_depth, depth))
 p_ecg = make_panel(1, ecg, "Raw ECG")
 p_ecg.setLabel("bottom", "Time (s)")

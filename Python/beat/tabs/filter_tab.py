@@ -7,8 +7,7 @@
 #
 # Panels (top to bottom): acceleration and depth strips (if the deployment
 # has them; "Show" boxes switch them off, and the ECG panels then fill the
-# space), the RAW ECG in red, and the FILTERED ECG in black (the largest
-# panel, as it is the one being judged). Same drag /
+# space), the RAW ECG in red, and the FILTERED ECG in black (same height). Same drag /
 # scroll / y-fit as the other tabs. Only the tag-on period is shown.
 #
 # Settings panel on the right. Each value has up/down arrows: every click
@@ -197,7 +196,7 @@ class FilterTab(QWidget):
             return
         keep = self.view.view_range() if self.view.panels else None
         traces = self.toggles.strips(self.data) + [
-            ("Raw ECG", self.data["ECG"].to_numpy(), "secondary", RAW_RED),   # half the height
+            ("Raw ECG", self.data["ECG"].to_numpy(), "main", RAW_RED),
             ("Filtered ECG", self.filtered, "main")]
         self.view.set_traces(self.data["Time"].to_numpy(), traces)
         if keep:
