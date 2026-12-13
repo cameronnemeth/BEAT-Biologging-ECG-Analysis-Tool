@@ -176,7 +176,10 @@ class DetectionTab(QWidget):
                 g = grids["adv"]
                 if group:
                     head = QLabel(group)
-                    head.setStyleSheet("font-weight: bold; font-size: 15px; margin-top: 10px;")
+                    head.setStyleSheet("font-weight: bold; font-size: 15px;")
+                    head.setIndent(0)                # line up with the bold names below
+                    head.setMargin(0)
+                    head.setContentsMargins(0, 10, 0, 0)
                     g.addWidget(head, adv_row, 0, 1, 3)
                     adv_row += 1
                 name.setStyleSheet("font-weight: bold;")
@@ -231,22 +234,29 @@ class DetectionTab(QWidget):
         self.timer.timeout.connect(self._detect)
 
     # -------------------------------------------------------------------------
-    def load(self, deployment, tagged, filtered, keep_view=False):
+    def load(self, deployment, tagged, filtered, keep_view=False, start_values=None,
+             source=None):
         """Shows the tag-on period with its filtered ECG, and runs detection
         with the deployment's detection settings."""
         old_range = self.view.view_range() if (keep_view and self.view.panels) else None
         self.tagged, self.filtered, self.fs = tagged, filtered, deployment.fs
         self.title.setText(f"Automatic detection: {deployment.name}")
         s = deployment.settings
-        self.start_values = {f: (deployment.recorded.get(f) if deployment.recorded.get(f) is not None
-                                 else DETECTION_DEFAULTS[f]) for f in FIELDS}
+        # What Reset goes back to: the starting values given (new deployment),
+        # else the values recorded in the sheet (built-in values for missing ones)
+        self.start_values = start_values or {
+            f: (deployment.recorded.get(f) if deployment.recorded.get(f) is not None
+                else DETECTION_DEFAULTS[f]) for f in FIELDS}
         rng = species_ranges(deployment.project_dir, s.get("species"), deployment.name, FIELDS)
         for f in FIELDS:
             self.range_label[f].setText(rng[f])
-        missing = [f for f in FIELDS if deployment.recorded.get(f) is None]
-        self.source.setText("Starting values from: this deployment's settings sheet"
-                            + (f" (not in the sheet, so v5.0's starting values: "
-                               f"{', '.join(missing)})" if missing else "") + ".")
+        if source:
+            self.source.setText(f"Starting values from: {source}.")
+        else:
+            missing = [f for f in FIELDS if deployment.recorded.get(f) is None]
+            self.source.setText("Starting values from: this deployment's settings sheet"
+                                + (f" (not in the sheet, so v5.0's starting values: "
+                                   f"{', '.join(missing)})" if missing else "") + ".")
         self._show_values({f: s.get(f) if s.get(f) is not None else self.start_values[f]
                            for f in FIELDS})
         self.toggles.offer(tagged)

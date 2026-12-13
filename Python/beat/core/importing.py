@@ -384,3 +384,92 @@ def _basic_checks(data, fs):
             f"Irregular time steps: {n_irregular}\n"
             f"NaN values - ECG: {int(data['ECG'].isna().sum())}, "
             f"Depth: {int(data['Depth'].isna().sum())}\n")
+
+
+# =============================================================================
+# For the New deployment form
+# =============================================================================
+SHEET_ENDINGS = ("_Heartbeats.csv", "_Settings.csv", "_Diagnostics.csv")
+
+
+def list_data_files(project_dir, deployment):
+    """The data files a new deployment can use, as (label, file name)
+    pairs: Processed first, then Raw (as in v5.0's setup window).
+    Processed: .txt/.csv files only, leaving out BEAT's own sheets and
+    backups. Raw: text files first, then any others; BEAT's quick-load
+    copies are left out."""
+    out = []
+    proc = os.path.join(project_dir, deployment, "Data", "Processed")
+    raw = os.path.join(project_dir, deployment, "Data", "Raw")
+    if os.path.isdir(proc):
+        names = sorted(f for f in os.listdir(proc)
+                       if os.path.isfile(os.path.join(proc, f)) and not f.startswith(".")
+                       and f.lower().endswith((".txt", ".csv")) and not f.endswith(SHEET_ENDINGS)
+                       and "_backup_" not in f)
+        out += [(f"Processed\\{f}", f) for f in names]
+    if os.path.isdir(raw):
+        names = [f for f in os.listdir(raw)
+                 if os.path.isfile(os.path.join(raw, f)) and not f.startswith(".")
+                 and not f.endswith(("_imported_time_depth_ecg.mat", "_imported_python.npz"))]
+        text = sorted(f for f in names if f.lower().endswith((".txt", ".csv")))
+        other = sorted(f for f in names if not f.lower().endswith((".txt", ".csv")))
+        out += [(f"Raw\\{f}", f) for f in text + other]
+    return out
+
+
+def read_preview(raw_path, layout, n_points=20, n_rows=20):
+    """Preview rows for the New deployment form (v5.0 readFileLayout step 4):
+    n_rows consecutive rows at each of n_points places through the file
+    (0%, 5%, ... 95%), jumping straight there so even huge files are quick.
+    Returns (rows, labels): rows = lists of numbers (NaN where a value is
+    missing), labels = '0%', '', '', ..., '5%', ... for the first column."""
+    rows, labels = [], []
+    size = os.path.getsize(raw_path)
+    with open(raw_path, "rb") as f:
+        for _ in range(layout.n_header):                # skip the header lines
+            f.readline()
+        start = f.tell()
+        for k in range(n_points):
+            pct = 100 * k // n_points
+            f.seek(start + round(pct / 100 * (size - start)))
+            if pct > 0:
+                f.readline()                             # skip the partial line landed in
+            block = []
+            for _ in range(n_rows):
+                line = f.readline().decode("utf-8", errors="replace").strip()
+                if not line:
+                    break
+                fields = _split_fields(line, layout.sep)
+                try:
+                    vals = [float(x) if x != "" else float("nan") for x in fields[:layout.n_cols]]
+                except ValueError:                       # a line that is not numbers
+                    break
+                block.append(vals + [float("nan")] * (layout.n_cols - len(vals)))
+            if block:
+                rows += block
+                labels += [f"{pct}%"] + [""] * (len(block) - 1)
+    return rows, labels
+
+
+def guess_columns(names, n_cols):
+    """Best guesses for the New deployment form, from the column names:
+    which column is Time, ECG, Depth and Accel X/Y/Z. Returns a dict of
+    column numbers (from 1; 0 = none). Every guess can be changed."""
+    low = [n.lower() for n in names]
+
+    def first(*words, exclude=()):
+        for i, n in enumerate(low):
+            if any(w in n for w in words) and not any(e in n for e in exclude):
+                return i + 1
+        return 0
+
+    g = {"time": first("time", "sec"), "ecg": first("ecg", "ekg"),
+         "depth": first("depth", "pressure"),
+         "accelX": first("accx", "acc x", "accel x", "ax", exclude=("max",)),
+         "accelY": first("accy", "acc y", "accel y", "ay", exclude=("day",)),
+         "accelZ": first("accz", "acc z", "accel z", "az")}
+    if not names:                                        # numbers only: no names to go by
+        g = {k: 0 for k in g}
+        g["ecg"] = 2 if n_cols >= 2 else 1
+        g["time"] = 1 if n_cols >= 2 else 0
+    return g

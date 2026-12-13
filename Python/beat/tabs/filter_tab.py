@@ -137,7 +137,7 @@ class FilterTab(QWidget):
         self.timer.timeout.connect(self._refilter)
 
     # -------------------------------------------------------------------------
-    def load(self, deployment, tagged, keep_view=False):
+    def load(self, deployment, tagged, keep_view=False, start_values=None, source=None):
         """Shows the tag-on period (tagged) of a deployment. Filter values
         come from deployment.settings (recorded values for existing
         deployments); Reset goes back to the values recorded in its sheet."""
@@ -151,7 +151,10 @@ class FilterTab(QWidget):
                            f"{tagged['Time'].iloc[0]:.3f} – {tagged['Time'].iloc[-1]:.3f} s)")
 
         s = deployment.settings
-        self.start_values = {f: deployment.recorded.get(f, s.get(f)) for f in FILTER_FIELDS}
+        # What Reset goes back to: the starting values given (new deployment),
+        # else the values recorded in the deployment's sheet
+        self.start_values = start_values or {f: deployment.recorded.get(f, s.get(f))
+                                             for f in FILTER_FIELDS}
         rng = species_ranges(deployment.project_dir, s.get("species"), deployment.name,
                              FILTER_FIELDS)
         self.high_note.setText(f"typical 0.5-5 | {rng['highPassHz']}")
@@ -159,7 +162,8 @@ class FilterTab(QWidget):
         self.order_note.setText(f"typical 2-4; 4 unless there is a reason | {rng['filterOrder']}")
         self.invert_note.setText("Tick if R waves point DOWN in the filtered ECG (only the "
                                  "filtered copy is flipped; the raw ECG never is).")
-        self.source.setText("Starting values from: this deployment's settings sheet.\n"
+        where = source or "this deployment's settings sheet"
+        self.source.setText(f"Starting values from: {where}.\n"
                             "Click the arrows (or type, then Enter) to try other values.")
         self._show_values({f: s.get(f) for f in FILTER_FIELDS})
 

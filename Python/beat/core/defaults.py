@@ -29,11 +29,17 @@ DETECTION_DEFAULTS = {
 }
 
 
+REVIEW_DEFAULTS = {
+    "breakFactor": 1.5,     # review: break / x settings (BEAT.m REVIEW section)
+    "breakNeighbors": 5,
+}
+
+
 def with_defaults(settings):
     """A copy of settings with the built-in value filled in for any filter
     or detection setting that is missing (None or absent)."""
     out = dict(settings)
-    for field, value in {**FILTER_DEFAULTS, **DETECTION_DEFAULTS}.items():
+    for field, value in {**FILTER_DEFAULTS, **DETECTION_DEFAULTS, **REVIEW_DEFAULTS}.items():
         if out.get(field) is None:
             out[field] = value
     return out

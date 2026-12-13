@@ -19,7 +19,7 @@
 
 import numpy as np
 import pyqtgraph as pg
-from PySide6.QtCore import Signal
+from PySide6.QtCore import Qt, Signal
 
 # White background and black axes, like MATLAB. antialias = smooth lines.
 pg.setConfigOptions(background="w", foreground="k", antialias=True)
@@ -207,7 +207,7 @@ class TraceView(pg.GraphicsLayoutWidget):
         """A click anywhere in the view: if it was a left-click inside a
         panel, send out plot_clicked with the time clicked. (A drag is not
         a click, so dragging to move along time does not trigger this.)"""
-        if event.button() != 1 or not self.panels:     # 1 = left button
+        if event.button() != Qt.MouseButton.LeftButton or not self.panels:
             return
         pos = event.scenePos()
         for p, _ in self.panels:
