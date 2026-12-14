@@ -1,4 +1,6 @@
-<h1><img src="Python/beat/resources/beat_icon.png" alt="BEAT logo" width="64" align="top"> BEAT: Biologging ECG Analysis Tool</h1>
+<img src="Python/beat/resources/beat_icon.png" alt="BEAT logo" width="120" align="right">
+
+# **BEAT: Biologging ECG Analysis Tool**
 
 BEAT processes ECG data from animal-borne tags. It detects heartbeats (R waves)
 semi-automatically, lets you review and correct them by hand, and produces a
