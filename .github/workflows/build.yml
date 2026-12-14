@@ -1,0 +1,92 @@
+# =============================================================================
+# .github/workflows/build.yml: GitHub builds the BEAT apps for you
+# =============================================================================
+# GitHub lends a Windows computer and Mac computers in the cloud ("GitHub
+# Actions"). This file tells them to build BEAT (with BEAT.spec) and zip it:
+#   BEAT-<version>-Windows.zip
+#   BEAT-<version>-Mac-AppleSilicon.zip   (Macs with M1/M2/M3/M4... chips)
+#   BEAT-<version>-Mac-Intel.zip          (older Intel Macs)
+#
+# WHEN it runs:
+#   - When you PUBLISH A RELEASE on GitHub: the zips are added to that
+#     release's downloads (Assets) automatically, a few minutes later.
+#   - By hand: GitHub -> Actions -> "Build BEAT apps" -> Run workflow. The zips
+#     can then be downloaded from that run's page (under "Artifacts"), e.g. to
+#     test before a release. Fill in "release_tag" (e.g. v6.0.0) to also add
+#     them to that existing release.
+# =============================================================================
+
+name: Build BEAT apps
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: "Also add the zips to this existing release (e.g. v6.0.0); leave empty to only build"
+        required: false
+        default: ""
+
+permissions:
+  contents: write          # allowed to add files to releases
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false     # if one computer fails, the others still finish
+      matrix:
+        include:
+          - os: windows-latest
+            label: Windows
+          - os: macos-latest
+            label: Mac-AppleSilicon
+          - os: macos-15-intel
+            label: Mac-Intel
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        working-directory: Python
+        shell: bash
+
+    steps:
+      - name: Get the code
+        uses: actions/checkout@v4
+
+      - name: Install Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.14"
+
+      - name: Install BEAT and the build tools
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -e ".[build]"
+
+      - name: Build the app
+        run: python -m PyInstaller BEAT.spec --noconfirm --clean
+
+      - name: Zip it
+        run: |
+          VERSION=$(python -c "import beat; print(beat.__version__)")
+          ZIP="BEAT-${VERSION}-${{ matrix.label }}.zip"
+          if [ "$RUNNER_OS" = "Windows" ]; then
+            powershell -NoProfile -Command "Compress-Archive -Path 'dist/BEAT' -DestinationPath '$ZIP' -Force"
+          else
+            # ditto keeps the Mac app's internal links intact (plain zip can break them)
+            ditto -c -k --keepParent dist/BEAT.app "$ZIP"
+          fi
+          echo "ZIP=$ZIP" >> "$GITHUB_ENV"
+
+      - name: Keep the zip on this run's page (Artifacts)
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ env.ZIP }}
+          path: Python/${{ env.ZIP }}
+
+      - name: Add the zip to the release
+        if: github.event_name == 'release' || github.event.inputs.release_tag != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.event.release.tag_name || github.event.inputs.release_tag }}
+        run: gh release upload "$TAG" "$ZIP" --clobber
