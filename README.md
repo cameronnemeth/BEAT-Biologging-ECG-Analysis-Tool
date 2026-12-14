@@ -1,4 +1,4 @@
-# **BEAT: Biologging ECG Analysis Tool**
+<h1><img src="Python/beat/resources/beat_icon.png" alt="BEAT logo" width="64" align="top"> BEAT: Biologging ECG Analysis Tool</h1>
 
 BEAT processes ECG data from animal-borne tags. It detects heartbeats (R waves)
 semi-automatically, lets you review and correct them by hand, and produces a
@@ -14,7 +14,7 @@ lets you review and edit them, saving the results and the settings used.
 
 | | **BEAT app (version 6)** | **BEAT for MATLAB (version 5.0)** |
 |---|---|---|
-| What it is | A stand-alone app (Windows; Mac to follow) | A MATLAB script |
+| What it is | A stand-alone app (Windows now; Mac coming soon) | A MATLAB script |
 | Needs | Nothing else: download, unzip, run | MATLAB (licence) and its Signal Processing Toolbox |
 | Folder | [`Python/`](Python) | [`MATLAB/`](MATLAB) |
 | Status | **Recommended.** New features are added here | Final version: no further updates |
