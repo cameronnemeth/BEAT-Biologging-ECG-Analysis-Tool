@@ -22,7 +22,7 @@ import pyqtgraph as pg
 from PySide6.QtCore import Qt, Signal
 
 # White background and black axes, like MATLAB. antialias = smooth lines.
-pg.setConfigOptions(background="w", foreground="k", antialias=True)
+pg.setConfigOptions(background="w", foreground="k", antialias=True)   # (theme.py sets these)
 
 
 class TimeViewBox(pg.ViewBox):
@@ -68,6 +68,7 @@ class TraceView(pg.GraphicsLayoutWidget):
         self.panels = []                  # list of (plot, data) pairs, top to bottom
         self.curves = []                  # the drawn line of each panel
         self.markers = {}                 # name -> markers drawn on the main panel
+        self.y_clip = None          # optional: function(x0, x1) -> (lo, hi) to zoom y
         self.vlines = {}                  # name -> list of lines (one per panel)
         self.drag_hook = None             # function(drag event, view box) -> True if it took the drag
         self.scene().sigMouseClicked.connect(self._on_click)
@@ -87,7 +88,7 @@ class TraceView(pg.GraphicsLayoutWidget):
         first = None
         for row, trace in enumerate(traces):
             label, y, kind = trace[:3]
-            color = trace[3] if len(trace) > 3 else "k"
+            color = trace[3] if len(trace) > 3 else theme.c("trace")   # black (light grey in dark mode)
             y = np.asarray(y, dtype=float)
             p = self.addPlot(row=row, col=0, viewBox=TimeViewBox(self))
             curve = p.plot(self.t, y, pen=pg.mkPen(color, width=1), connect="finite")
@@ -112,6 +113,9 @@ class TraceView(pg.GraphicsLayoutWidget):
             else:
                 p.setXLink(first)                       # all panels move together
             stretch = {"main": 4, "secondary": 2}.get(kind, 1)   # relative panel heights
+            if row == len(traces) - 1 and kind == "main":
+                stretch += 1        # the bottom panel also holds "Time (s)": a little extra,
+                                    # so two "main" panels (Filter tab) end up the same size
             self.ci.layout.setRowStretchFactor(row, stretch)
             self.panels.append((p, y))
             self.curves.append(curve)
@@ -157,6 +161,9 @@ class TraceView(pg.GraphicsLayoutWidget):
         filtered ECG's units), for placing the hover label beside them."""
         for item, mx, my, gap in self.markers.values():
             x0, x1 = self.view_range()
+            clip = self.y_clip(x0, x1) if self.y_clip else None
+            if clip is not None:                    # y zoomed to the beats: that height
+                return gap / 100 * (clip[1] - clip[0])
             i0, i1 = np.searchsorted(self.t, [x0, x1])
             seg = self.panels[-1][1][max(i0 - 1, 0):i1 + 1]
             if seg.size and not np.all(np.isnan(seg)):
@@ -195,6 +202,15 @@ class TraceView(pg.GraphicsLayoutWidget):
             if seg.size == 0 or np.all(np.isnan(seg)):
                 continue
             lo, hi = float(np.nanmin(seg)), float(np.nanmax(seg))
+            clip = self.y_clip(x0, x1) if (p is self.main_plot and self.y_clip) else None
+            if clip is not None:
+                # Zoomed to the beats (Extreme beats): the markers follow the
+                # zoomed height, and the y-axis is exactly the zoom
+                lo, hi = clip
+                for item, mx, my, gap in self.markers.values():
+                    item.setData(mx, my + gap / 100 * (hi - lo))
+                p.setYRange(lo, hi, padding=0)
+                continue
             if p is self.main_plot and self.markers:
                 # Markers sit a fixed share of the visible height above their
                 # peaks; the y-axis then fits the trace AND the markers
@@ -305,6 +321,7 @@ class TraceView(pg.GraphicsLayoutWidget):
 # Acceleration / depth strips, with "Show" check boxes
 # =============================================================================
 from PySide6.QtWidgets import QCheckBox, QHBoxLayout, QLabel, QWidget   # noqa: E402
+from beat import theme
 
 
 def strip_traces(data, show_acc=True, show_depth=True):

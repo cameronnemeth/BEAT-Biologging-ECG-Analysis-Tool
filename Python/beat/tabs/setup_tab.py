@@ -1,7 +1,8 @@
 # =============================================================================
 # beat/tabs/setup_tab.py: the Setup tab
 # =============================================================================
-# Replaces (in part) the START section of BEAT.m v5.0.
+# Replaces (in part) the START section of BEAT.m v5.0. (Its tab is called
+# "Deployment"; the heading inside stays "Setup".)
 #
 # The project folder; opening an EXISTING deployment (one with a
 # <deployment>_Settings.csv in its Data/Processed folder: its settings are
@@ -12,13 +13,16 @@
 
 import os
 from PySide6.QtCore import Qt, Signal
-from PySide6.QtWidgets import (QComboBox, QFileDialog, QGroupBox, QHBoxLayout, QLabel,
-                               QListWidget, QListWidgetItem, QProgressBar, QPushButton,
-                               QStackedWidget, QVBoxLayout, QWidget)
+from PySide6.QtWidgets import (QAbstractItemView, QComboBox, QFileDialog, QGroupBox,
+                               QHBoxLayout, QHeaderView, QLabel, QProgressBar, QPushButton,
+                               QStackedWidget, QTreeWidget, QTreeWidgetItem, QVBoxLayout,
+                               QWidget)
 
 from beat import preferences
+from beat.core.saving import progress_status, where_left_off
 from beat.core.sheets import SETUP_STEPS, read_settings_sheet
 from beat.tabs.new_deployment import NewDeploymentForm
+from beat import theme
 
 
 def settings_sheet(project_dir, deployment):
@@ -51,9 +55,27 @@ class SetupTab(QWidget):
 
         # --- Deployments ------------------------------------------------------------
         dep_box = QGroupBox("Open an existing deployment")
-        self.deps = QListWidget()
-        self.deps.itemDoubleClicked.connect(lambda item: self._open())
+        # A table: one row per deployment, with its progress (from the
+        # project's progress sheet), sized to its rows so it does not leave a
+        # big empty box (Cameron)
+        self.deps = QTreeWidget()
+        self.deps.setColumnCount(4)
+        self.deps.setHeaderLabels(["Deployment", "Species", "Progress", "Last session"])
+        self.deps.setRootIsDecorated(False)              # a plain table, no tree arrows
+        self.deps.setAlternatingRowColors(True)
+        self.deps.setSelectionMode(QAbstractItemView.SingleSelection)
+        self.deps.setSortingEnabled(True)
+        self.deps.sortByColumn(0, Qt.AscendingOrder)
+        head = self.deps.header()
+        for c in range(4):
+            head.setSectionResizeMode(c, QHeaderView.ResizeToContents)
+        head.setStretchLastSection(True)
+        # Room between the columns, so each is easy to read (Cameron)
+        self.deps.setStyleSheet("QTreeWidget::item { padding: 3px 28px 3px 6px; }"
+                                "QHeaderView::section { padding: 3px 28px 3px 6px; }")
+        self.deps.itemDoubleClicked.connect(lambda item, col: self._open())
         self.open_btn = QPushButton("Open")
+        theme.primary(self.open_btn)
         self.open_btn.clicked.connect(self._open)
         new_btn = QPushButton("New deployment…")
         new_btn.clicked.connect(self._new)
@@ -63,7 +85,7 @@ class SetupTab(QWidget):
         btns.addStretch()
         col = QVBoxLayout(dep_box)
         col.addWidget(QLabel("Double-click a deployment, or select it and click Open."))
-        col.addWidget(self.deps, stretch=1)
+        col.addWidget(self.deps)
         col.addLayout(btns)
 
         # --- Progress while importing --------------------------------------------------
@@ -77,7 +99,8 @@ class SetupTab(QWidget):
         layout = QVBoxLayout(main_page)
         layout.addWidget(title)
         layout.addWidget(proj_box)
-        layout.addWidget(dep_box, stretch=1)
+        layout.addWidget(dep_box)
+        layout.addStretch(1)                             # spare room below, not inside the box
         self.form = NewDeploymentForm()
         self.form.back.connect(lambda: self.pages.setCurrentIndex(0))
         self.form.open_existing.connect(self._open_from_form)
@@ -125,14 +148,39 @@ class SetupTab(QWidget):
                 vals = read_settings_sheet(sheet)
                 species = vals.get("species") or ""
                 step = vals.get("setupStep")
-                unfinished = (f"   [set-up unfinished: done up to '{step}']"
-                              if step in SETUP_STEPS[:-1] else "")
-                item = QListWidgetItem((f"{name}    ({species})" if species else name) + unfinished)
-                item.setData(Qt.UserRole, name)       # keep the plain folder name
-                self.deps.addItem(item)
+                progress, last = "", ""
+                if step in SETUP_STEPS[:-1]:
+                    progress = f"Set-up unfinished (done up to '{step}')"
+                else:
+                    try:
+                        progress = progress_status(self.project_dir, name, None,
+                                                   vals.get("tagOnTime"),
+                                                   vals.get("tagOffTime"))["text"]
+                        progress = " | ".join(p.strip() for p in progress.split("|"))
+                        stages = [st for st in where_left_off(self.project_dir, name, 0, 1e12)
+                                  if st["when"] or st["who"]]
+                        if stages:
+                            st = stages[-1]                 # the later stage (review)
+                            last = f"{st['when']}  {st['who']}  ({st['stage'].lower()})".strip()
+                    except Exception:
+                        progress = ""
+                item = QTreeWidgetItem([name, species, progress, last])
+                item.setData(0, Qt.UserRole, name)    # keep the plain folder name
+                if step in SETUP_STEPS[:-1]:
+                    item.setForeground(2, Qt.darkRed)
+                self.deps.addTopLevelItem(item)
                 found += 1
+        self._fit_table()
         self.status.setText(f"{found} deployment(s) with a settings sheet in this project folder."
                             if found else "No deployments with a settings sheet were found here.")
+
+    def _fit_table(self):
+        """Makes the table just tall enough for its rows (up to 25 rows; more
+        than that scroll)."""
+        n = self.deps.topLevelItemCount()
+        row = self.deps.sizeHintForRow(0) if n else 22
+        head = self.deps.header().sizeHint().height()
+        self.deps.setFixedHeight(head + row * min(max(n, 3), 25) + 2 * self.deps.frameWidth() + 4)
 
     def _new(self):
         """New deployment…: show the form."""
@@ -155,7 +203,7 @@ class SetupTab(QWidget):
     def _open(self):
         item = self.deps.currentItem()
         if item is not None:
-            self.open_requested.emit(self.project_dir, item.data(Qt.UserRole))
+            self.open_requested.emit(self.project_dir, item.data(0, Qt.UserRole))
 
     # -------------------------------------------------------------------------
     def set_busy(self, busy, message=""):

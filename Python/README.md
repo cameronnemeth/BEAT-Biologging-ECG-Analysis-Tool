@@ -4,8 +4,8 @@ This folder holds the Python version of BEAT, the Biologging ECG Analysis
 Tool. It is being converted from MATLAB BEAT v5.0 (the `.m` file in this
 repository) into a stand-alone app for Windows and Mac.
 
-**Status:** in development. Use MATLAB BEAT v5.0 for real analyses until
-this version is released.
+**Status:** version 6.0.0. See CHANGELOG.md for what matches MATLAB v5.0
+and what changed.
 
 ## Running BEAT from the code (Windows)
 
@@ -29,3 +29,37 @@ Mac: use `python3 -m venv .venv` and `.venv/bin/python -m pip install -e .`
 - `pyproject.toml`: app name, version and the libraries it needs
 - `beat/`: the app (`core/` = maths and files, `tabs/` = one file per tab)
 - `tests/`: automatic checks against MATLAB BEAT v5.0
+
+## Building the Windows app
+
+Makes `BEAT.exe` (with Python and every library inside), so others can run
+BEAT without installing anything.
+
+1. Once: install PyInstaller into `.venv` (in Positron's Terminal):
+
+   ```
+   .venv\Scripts\python -m pip install -e .[build]
+   ```
+
+2. Double-click `build_windows.bat` (a few minutes). It makes:
+   - `dist\BEAT\BEAT.exe`: double-click to test the app
+   - `dist\BEAT-<version>-Windows.zip`: the file to share
+
+People unzip it anywhere and double-click `BEAT.exe`. The app is not
+signed yet, so the first time Windows says "Windows protected your PC":
+click **More info**, then **Run anyway**.
+
+## Making a new version
+
+1. Change the code and test it in Positron as usual.
+2. Change the version number in BOTH `beat/__init__.py` and
+   `pyproject.toml` (e.g. 6.0.0 -> 6.0.1 for a fix, 6.1.0 for a new feature),
+   and add what changed to `CHANGELOG.md`.
+3. Double-click `build_windows.bat`, test `dist\BEAT\BEAT.exe`, then share
+   the new zip. Users delete their old BEAT folder and unzip the new one:
+   their settings and preferences are kept (they live in their own
+   AppData folder, not in the BEAT folder) and their data are untouched.
+
+To change the icon, replace the files in `beat/resources` with the same
+names (`beat_icon.png` 256 x 256, `beat_icon_1024.png` 1024 x 1024 and
+`beat_icon.ico` for Windows, all with transparent corners) and build again.

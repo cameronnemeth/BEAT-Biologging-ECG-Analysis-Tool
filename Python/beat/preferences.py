@@ -2,7 +2,8 @@
 # beat/preferences.py: the app's own preferences (not your data)
 # =============================================================================
 # Remembers things between runs: the project folder, the recently used
-# project folders, and the window's size and position. (Later also light or
+# project folders, the window's size and position, and your review
+# preferences (snap distance, click tolerance, marker gap, window length). (Later also light or
 # dark mode.) They are kept in a small text file in your computer's usual
 # place for app settings:
 #   Windows: C:\Users\<you>\AppData\Roaming\BEAT\BEAT.ini
@@ -51,3 +52,64 @@ def window_geometry():
 
 def set_window_geometry(geometry):
     _store().setValue("window_geometry", geometry)
+
+
+# -----------------------------------------------------------------------------
+# Review preferences (v5.0: "Preferences, saved for you on this computer").
+# The built-in defaults are v5.0's; values you set on the Review tab are
+# saved here and used instead, in every deployment.
+# -----------------------------------------------------------------------------
+REVIEW_PREF_DEFAULTS = {
+    "snapMs": 100,              # a new marker goes on the highest point within this distance
+    "clickTolerancePx": 8,      # how close (pixels) a click must be to a marker
+    "markerGapPct": 5,          # gap between a peak and its marker (% of visible height)
+    "reviewWindowS": 20,        # length of the first view when a review opens (s)
+}
+
+
+def review_prefs():
+    """Your review preferences: saved values, or the defaults."""
+    store = _store()
+    prefs = {}
+    for name, default in REVIEW_PREF_DEFAULTS.items():
+        try:                                      # the file keeps text: back to a number
+            prefs[name] = float(store.value("review/" + name, default))
+        except (TypeError, ValueError):
+            prefs[name] = default
+    return prefs
+
+
+def set_review_pref(name, value):
+    _store().setValue("review/" + name, value)
+
+
+# -----------------------------------------------------------------------------
+# Extreme beats tab: how many beats to check (v5.0: extremeMode / extremePct /
+# extremeNum, remembered on this computer)
+# -----------------------------------------------------------------------------
+def extreme_prefs():
+    """(mode 'pct' or 'num', percent, number)."""
+    store = _store()
+    mode = store.value("extreme/mode", "pct")
+    try:
+        pct = float(store.value("extreme/pct", 5))
+        num = int(float(store.value("extreme/num", 100)))
+    except (TypeError, ValueError):
+        pct, num = 5.0, 100
+    return (mode if mode in ("pct", "num") else "pct"), pct, num
+
+
+def set_extreme_pref(name, value):
+    _store().setValue("extreme/" + name, value)
+
+
+# -----------------------------------------------------------------------------
+# Look: light / dark / match my computer (the ⚙ menu)
+# -----------------------------------------------------------------------------
+def theme_mode():
+    mode = _store().value("theme", "light")
+    return mode if mode in ("light", "dark", "system") else "light"
+
+
+def set_theme_mode(mode):
+    _store().setValue("theme", mode)

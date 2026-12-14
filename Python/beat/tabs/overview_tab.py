@@ -15,9 +15,11 @@
 # filled in when the tab opens. "Continue" checks both times are set and
 # that tag off is later than tag on.
 #
-# STAGE b NOTE: nothing is saved yet. Writing the tag times to the sheets,
-# and v5.0's "Adjust tag on/off" rules for deployments that already have
-# reviewed beats, come with the Review tab (stages e/f).
+# Once the deployment has a review, Continue becomes "Back to Review": the
+# review then follows v5.0's "Adjust tag on/off" rules (main_window.py):
+# beats inside the new times are kept as they are, added parts get
+# automatic detections, and beats that would fall outside are only removed
+# after a popup.
 # =============================================================================
 
 import numpy as np
@@ -26,6 +28,7 @@ from PySide6.QtWidgets import (QHBoxLayout, QLabel, QLineEdit, QMessageBox,
                                QPushButton, QVBoxLayout, QWidget)
 
 from beat.trace_view import StripToggles, TraceView
+from beat import theme
 
 GREEN = (0, 153, 0)          # tag on  (v5.0: [0 0.6 0])
 RED = (204, 0, 0)            # tag off (v5.0: [0.8 0 0])
@@ -52,11 +55,13 @@ class OverviewTab(QWidget):
             "(then Enter), click Set on plot and then the plot, or drag the green/red lines.")
         self.hint.setWordWrap(True)
         self.summary = QLabel()
-        self.summary.setStyleSheet("color: #555;")
+        theme.role(self.summary, "note")
 
         # --- The tag on/off controls -----------------------------------------------
         controls = QHBoxLayout()
-        self.box, self.set_btn = {}, {}
+        self.box, self.set_btn, self.clear_btns = {}, {}, []
+        self.view_only = False
+        self.hint_text = self.hint.text()
         for which, color in (("on", GREEN), ("off", RED)):
             name = QLabel(f"Tag {which} (s):")
             name.setStyleSheet(f"color: rgb{color}; font-weight: bold;")
@@ -71,6 +76,7 @@ class OverviewTab(QWidget):
             set_btn.clicked.connect(lambda checked, w=which: self._start_set_on_plot(w, checked))
             clear_btn = QPushButton("Clear")
             clear_btn.clicked.connect(lambda checked, w=which: self._set_tag(w, None))
+            self.clear_btns.append(clear_btn)
             for widget in (name, box, set_btn, clear_btn):
                 controls.addWidget(widget)
             controls.addSpacing(30)
@@ -78,6 +84,7 @@ class OverviewTab(QWidget):
         controls.addStretch()
         self.continue_btn = QPushButton("Continue")
         self.continue_btn.setDefault(True)
+        theme.primary(self.continue_btn)
         self.continue_btn.clicked.connect(self._continue)
         controls.addWidget(self.continue_btn)
 
@@ -132,6 +139,39 @@ class OverviewTab(QWidget):
         else:
             self.view.show_range(self.t[0], self.t[-1])
 
+    def set_review_mode(self, on):
+        """Once the deployment has a review: Continue goes back to it."""
+        self.continue_btn.setText("Back to Review" if on else "Continue")
+        self.continue_btn.setToolTip("Your beats inside the new times are kept; added parts "
+                                     "get automatic detections" if on else "")
+
+    def set_view_only(self, on):
+        """View-only review: the tag times can be looked at, not changed."""
+        self.view_only = on
+        for which in ("on", "off"):
+            self.box[which].setReadOnly(on)
+            self.set_btn[which].setEnabled(not on)
+            for line in self.view.vlines.get(which, []):
+                line.setMovable(not on)
+        for b in self.clear_btns:
+            b.setEnabled(not on)
+        self.hint.setText("View only: the tag on/off times cannot be changed (click Start "
+                          "editing on the Review tab to change them)." if on else self.hint_text)
+
+    def tags_ok(self, quiet=False):
+        """Both times set, tag off after tag on (with a message if not)."""
+        on, off = self.tag["on"], self.tag["off"]
+        if on is None or off is None:
+            if not quiet:
+                QMessageBox.warning(self, "Missing time",
+                                    "Please set both Tag on and Tag off first.")
+            return False
+        if off <= on:
+            if not quiet:
+                QMessageBox.warning(self, "Check times", "Tag off must be later than Tag on.")
+            return False
+        return True
+
     def _draw(self):
         """(Re)draws the panels: the strips that are switched on, and the raw
         ECG. Keeps the current view and the tag lines."""
@@ -153,12 +193,15 @@ class OverviewTab(QWidget):
         self.box[which].setText("" if x is None else f"{x:.3f}")
         self.view.set_vline(which, self.tag[which],
                             GREEN if which == "on" else RED,
-                            label=f"Tag {which}", movable=True,
+                            label=f"Tag {which}", movable=not self.view_only,
                             on_moved=lambda v, w=which: self._set_tag(w, self.view.snap(v)))
 
     def _typed(self, which):
         """A time was typed in a box (v5.0: tagEdited)."""
         txt = self.box[which].text().strip()
+        cur = self.tag[which]
+        if cur is not None and txt == f"{cur:.3f}":
+            return                  # unchanged (leaving the box must not round the time)
         if txt == "":
             self._set_tag(which, None)
             return
@@ -196,13 +239,5 @@ class OverviewTab(QWidget):
         self.title.setText(self.title_text)
 
     def _continue(self):
-        """Continue: both times set and in order (v5.0: finishTags)."""
-        on, off = self.tag["on"], self.tag["off"]
-        if on is None or off is None:
-            QMessageBox.warning(self, "Missing time",
-                                "Please set both Tag on and Tag off before clicking Continue.")
-            return
-        if off <= on:
-            QMessageBox.warning(self, "Check times", "Tag off must be later than Tag on.")
-            return
-        self.continued.emit(on, off)
+        if self.tags_ok():
+            self.continued.emit(self.tag["on"], self.tag["off"])

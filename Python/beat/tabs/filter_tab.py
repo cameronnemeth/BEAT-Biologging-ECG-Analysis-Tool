@@ -29,6 +29,7 @@ from PySide6.QtWidgets import (QCheckBox, QDoubleSpinBox, QFormLayout, QFrame, Q
 from beat.core.filtering import check_cutoffs, filter_ecg
 from beat.core.sheets import species_ranges
 from beat.trace_view import StripToggles, TraceView
+from beat import theme
 
 FILTER_FIELDS = ["highPassHz", "lowPassHz", "filterOrder", "invertECG"]
 RAW_RED = (204, 0, 0)               # v5.0: raw ECG in red ([0.8 0 0]) on this window
@@ -38,7 +39,8 @@ FIRST_VIEW_S = 30                   # first view: this many seconds from tag on
 def _note(text):
     """A small grey help line under a setting."""
     label = QLabel(text)
-    label.setStyleSheet("color: #666; font-size: 11px;")
+    theme.role(label, "note")
+    label.setStyleSheet("font-size: 11px;")
     label.setWordWrap(True)
     return label
 
@@ -62,8 +64,8 @@ class FilterTab(QWidget):
         self.view = TraceView()
         left = QVBoxLayout()
         left.addWidget(self.title)
-        left.addWidget(_note("Drag = move along time, scroll = zoom. Raw ECG in red, "
-                             "filtered ECG in black."))
+        left.addWidget(_note("Drag = move along time, scroll = zoom. Raw ECG (red) on top, "
+                             "filtered ECG below."))
         left.addWidget(self.toggles)
         left.addWidget(self.view, stretch=1)
 
@@ -107,6 +109,7 @@ class FilterTab(QWidget):
         reset.clicked.connect(self._reset)
         self.apply_btn = QPushButton("Apply && continue")      # && shows a single &
         self.apply_btn.setDefault(True)
+        theme.primary(self.apply_btn)
         self.apply_btn.clicked.connect(self._apply)
 
         panel = QFrame()
@@ -215,18 +218,45 @@ class FilterTab(QWidget):
         try:
             check_cutoffs(self.fs, v["highPassHz"], v["lowPassHz"])
         except ValueError as err:
-            self.status.setText(f"<span style='color:#c00'>{err}</span>")
+            self.status.setText(f"<span style='color:#DA1A32'>{err}</span>")
             return
         self.setCursor(Qt.WaitCursor)
         start = time.perf_counter()
         self.filtered = filter_ecg(self.data["ECG"].to_numpy(), self.fs, v["highPassHz"],
                                    v["lowPassHz"], v["filterOrder"], v["invertECG"])
+        self.filtered_values = v                       # what self.filtered was made with
         self.unsetCursor()
         self.status.setText(f"Filtered: {v['highPassHz']:g}-{v['lowPassHz']:g} Hz, order "
                             f"{v['filterOrder']}, inverted: {'yes' if v['invertECG'] else 'no'} "
                             f"({time.perf_counter() - start:.1f} s)")
         if redraw:
             self.view.update_trace(len(self.view.panels) - 1, self.filtered)
+
+    def set_review_mode(self, on):
+        """Once the deployment has a review: the button goes straight back to
+        it (the review then uses the new filter; beats are kept)."""
+        self.apply_btn.setText("Back to Review" if on else "Apply && continue")
+        self.apply_btn.setToolTip("The review uses this filter (your beats stay as they are; "
+                                  "recorded at the next save)" if on else "")
+
+    def changed_from(self, settings):
+        """True if the boxes hold a different filter than settings (compared
+        at the boxes' own precision, so a recorded 1.234 Hz shown as 1.23
+        is not a change)."""
+        v = self.values()
+        same = (round(float(settings.get("highPassHz") or 0), self.high.decimals()) == v["highPassHz"]
+                and round(float(settings.get("lowPassHz") or 0), self.low.decimals()) == v["lowPassHz"]
+                and int(settings.get("filterOrder") or 0) == v["filterOrder"]
+                and bool(settings.get("invertECG")) == v["invertECG"])
+        return not same
+
+    def up_to_date(self):
+        """Filters again if the values changed (a change still waiting for
+        its 250 ms pause). False if the values are not valid."""
+        self.timer.stop()
+        if getattr(self, "filtered_values", None) != self.values():
+            self._refilter()
+        return self.filtered is not None and self.filtered_values == self.values()
 
     def _reset(self):
         self._show_values(self.start_values)
@@ -235,5 +265,5 @@ class FilterTab(QWidget):
     def _apply(self):
         self.timer.stop()
         self._refilter()                               # make sure it is up to date
-        if self.filtered is not None and "color:#c00" not in self.status.text():
+        if self.filtered is not None and "color:#DA1A32" not in self.status.text():
             self.applied.emit(self.values(), self.filtered)

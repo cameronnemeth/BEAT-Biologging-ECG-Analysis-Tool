@@ -31,9 +31,15 @@
 # Slow loops (peak widths, rhythm chain) are compiled with numba (@njit).
 # =============================================================================
 
+import sys
+
 import numpy as np
 import pandas as pd
 from scipy import signal
+# numba keeps its compiled loops in a cache next to this file, so they are
+# compiled only once. Inside the packaged app (sys.frozen) there is no .py
+# file to cache next to, so it compiles once each time the app starts.
+NUMBA_CACHE = not getattr(sys, "frozen", False)
 try:
     from numba import njit          # compiles the slow loops (installed with BEAT)
 except ImportError:                 # without numba the same code runs, just slower
@@ -117,7 +123,7 @@ def _local_maxima(y):
     return it[1 + np.flatnonzero(np.diff(s) < 0)]
 
 
-@njit(cache=True)
+@njit(cache=NUMBA_CACHE)
 def _half_height_widths(y, peaks, borders_left, borders_right):
     """Width (in samples) at half the peak height: between the points where
     the signal crosses that level on each side (linear interpolation),
@@ -202,7 +208,7 @@ def measure_peaks(t, x, fs, s):
 # =============================================================================
 # rhythmChain (dynamic programming; compiled with numba for speed)
 # =============================================================================
-@njit(cache=True)
+@njit(cache=NUMBA_CACHE)
 def _rhythm_chain(tc, sc, min_gap, max_gap, rhythm_weight, break_cost, rr_exp, use_rate, rate_weight):
     n = tc.size
     best = np.full(n, -np.inf)

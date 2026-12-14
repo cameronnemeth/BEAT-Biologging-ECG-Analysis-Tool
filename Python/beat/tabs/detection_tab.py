@@ -15,9 +15,12 @@
 #   Reset           : back to the starting values
 #   Apply & continue: uses the current values and moves on
 #
-# STAGE d NOTE: nothing is saved yet. From the Review tab (stage e), this
-# tab becomes view-only once the review has been saved (with a "Start
-# over" button that backs up the review first).
+# LOCKED (stage f): once the deployment has a review (saved, or with edits),
+# this tab is view-only: the settings used are shown, detection runs with
+# them so you can see what it found, but nothing can be changed. "Redo
+# automatic detection..." asks first (the review would be replaced), then
+# unlocks the tab; the saved review is copied to a dated backup before the
+# new one is saved over it (main_window.py does that).
 # =============================================================================
 
 import numpy as np
@@ -30,8 +33,9 @@ from beat.core.defaults import DETECTION_DEFAULTS
 from beat.core.detection import detect_shape_rhythm
 from beat.core.sheets import species_ranges
 from beat.trace_view import StripToggles, TraceView
+from beat import theme
 
-BEAT_RED = (217, 0, 0)               # v5.0 red circles ([0.85 0 0])
+BEAT_RED = (218, 26, 50)             # Senators red #DA1A32, as on the Review tab
 FIRST_VIEW_S = 30
 
 # The settings: field, label, typical range, description, tab, group heading,
@@ -102,7 +106,8 @@ class DetectThread(QThread):
 
 def _grey(text, size=11):
     label = QLabel(text)
-    label.setStyleSheet(f"color: #666; font-size: {size}px;")
+    theme.role(label, "note")
+    label.setStyleSheet(f"font-size: {size}px;")
     label.setWordWrap(True)
     return label
 
@@ -111,6 +116,7 @@ class DetectionTab(QWidget):
     """The Automatic detection tab."""
 
     applied = Signal(dict, object)       # Apply & continue: (detection values, beats table)
+    redo_requested = Signal()            # "Redo automatic detection..." on the locked tab
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -120,6 +126,8 @@ class DetectionTab(QWidget):
         self.start_values = {}
         self.thread = None
         self.rerun = False               # a change came in while detecting: run again after
+        self.auto_apply = False          # True: Apply & continue by itself when detection is done
+        self.locked = False              # view-only: the deployment has a review
 
         # --- Left: title, Show boxes, panels --------------------------------------
         self.title = QLabel("Automatic detection")
@@ -157,7 +165,8 @@ class DetectionTab(QWidget):
             name = QLabel(label)
             name.setToolTip(desc)
             rng = QLabel("")
-            rng.setStyleSheet("color: #335; font-size: 11px;")
+            theme.role(rng, "range")
+            rng.setStyleSheet("font-size: 11px;")
             rng.setToolTip("Range used in other deployments of the same species "
                            "(n = number of deployments)")
             self.box[field], self.range_label[field] = box, rng
@@ -204,8 +213,24 @@ class DetectionTab(QWidget):
         reset = QPushButton("Reset")
         reset.setToolTip("Back to the starting values")
         reset.clicked.connect(self._reset)
+        self.reset_btn = reset
+
+        # The lock note (only shown when the deployment has a review)
+        self.lock_frame = QFrame()
+        theme.role(self.lock_frame, "lock")             # gold note (beat/theme.py)
+        lock_box = QVBoxLayout(self.lock_frame)
+        self.lock_text = QLabel("")
+        self.lock_text.setWordWrap(True)
+        redo = QPushButton("Redo automatic detection…")
+        redo.setToolTip("Asks first: the review would be replaced by new automatic detections")
+        redo.clicked.connect(self.redo_requested.emit)
+        self.redo_btn = redo
+        lock_box.addWidget(self.lock_text)
+        lock_box.addWidget(redo)
+        self.lock_frame.hide()
         self.apply_btn = QPushButton("Apply && continue")
         self.apply_btn.setDefault(True)
+        theme.primary(self.apply_btn)
         self.apply_btn.clicked.connect(self._apply)
         buttons = QHBoxLayout()
         buttons.addWidget(reset)
@@ -220,6 +245,7 @@ class DetectionTab(QWidget):
         right.addWidget(heading)
         self.source = _grey("")
         right.addWidget(self.source)
+        right.addWidget(self.lock_frame)
         right.addWidget(settings_tabs, stretch=1)
         right.addWidget(self.status)
         right.addLayout(buttons)
@@ -270,6 +296,29 @@ class DetectionTab(QWidget):
             self.view.show_range(t[0], min(t[0] + FIRST_VIEW_S, t[-1]))
         self._detect()
 
+    def set_locked(self, locked, n_beats=0, saved=True, view_only=False):
+        """View-only (the deployment has a review) or editable. view_only:
+        the review itself was opened view only (no Redo button)."""
+        self.locked = locked
+        for box in self.box.values():
+            box.setEnabled(not locked)
+        self.reset_btn.setEnabled(not locked)
+        self.apply_btn.setEnabled(not locked and not (self.thread is not None
+                                                      and self.thread.isRunning()))
+        self.redo_btn.setVisible(not view_only)
+        if locked and view_only:
+            self.lock_text.setText("<b>View only.</b> This deployment was opened view only: the "
+                                   "settings shown are the ones used, and the circles show what "
+                                   "they detect. (Start editing on the Review tab to change "
+                                   "anything.)")
+        elif locked:
+            what = "a saved review" if saved else "a review with edits"
+            self.lock_text.setText(
+                f"<b>View only.</b> This deployment has {what} ({n_beats} beats), so detection "
+                "is locked: changing it would replace the review. The settings shown are the "
+                "ones used, and the circles show what they detect.")
+        self.lock_frame.setVisible(locked)
+
     def _show_values(self, v):
         for f in FIELDS:
             self.box[f].blockSignals(True)
@@ -300,28 +349,29 @@ class DetectionTab(QWidget):
                               gap_pct=5)
 
     def _schedule(self, *args):
-        self.timer.start()
+        if not self.locked:
+            self.timer.start()
 
     def _detect(self):
         """Runs detection in the background with the values in the boxes.
         If it is already running, it runs again when that finishes."""
         v = self.values()
         if v["minHR"] >= v["maxHR"]:
-            self.status.setText("<span style='color:#c00'>Min heart rate must be below "
+            self.status.setText("<span style='color:#DA1A32'>Min heart rate must be below "
                                 "Max heart rate.</span>")
             return
         if self.thread is not None and self.thread.isRunning():
             self.rerun = True
             return
         self.status.setText("Detecting…")
-        self.apply_btn.setEnabled(False)
+        self.apply_btn.setEnabled(False)          # (set again when it is done)
         self.thread = DetectThread(self.tagged["Time"].to_numpy(), self.filtered, self.fs, v)
         self.thread.done.connect(self._detected)
         self.thread.start()
 
     def _detected(self, beats, cand, n_over, used):
         self.beats = beats
-        self.apply_btn.setEnabled(True)
+        self.apply_btn.setEnabled(not self.locked)
         if self.rerun:                          # values changed meanwhile: go again
             self.rerun = False
             self._detect()
@@ -332,9 +382,12 @@ class DetectionTab(QWidget):
         self.summary.setText(f"Detected beats: {len(beats)}   |   peaks in the signal: "
                              f"{len(cand)}   |   removed as oversized: {n_over}   |   "
                              f"typical heart rate: {typical}")
-        self.status.setText("Detection up to date.")
+        self.status.setText("Detection up to date." + (" (View only.)" if self.locked else ""))
         self.used = used
         self._draw_beats()
+        if self.auto_apply:                     # picking up an unfinished set-up whose
+            self.auto_apply = False             # detection was already applied: go on
+            self._apply()
 
     def _reset(self):
         self._show_values(self.start_values)
@@ -342,6 +395,8 @@ class DetectionTab(QWidget):
 
     def _apply(self):
         self.timer.stop()
+        if self.locked:
+            return
         if self.thread is not None and self.thread.isRunning():
             return
         if self.beats is not None and self.used == self.values():

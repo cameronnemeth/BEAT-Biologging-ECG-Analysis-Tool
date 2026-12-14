@@ -26,6 +26,7 @@ from PySide6.QtWidgets import (QComboBox, QDoubleSpinBox, QGridLayout, QGroupBox
 
 from beat.core.importing import guess_columns, list_data_files, read_file_layout, read_preview
 from beat.core.sheets import read_settings_sheet, species_list
+from beat import theme
 
 # Column choices: setting name, label, tint (Senators-inspired: greys, reds, golds)
 COLUMNS = [
@@ -97,7 +98,8 @@ class NewDeploymentForm(QWidget):
         self.col = {}
         for k, (field, label, tint) in enumerate(COLUMNS):
             name = QLabel(f" {label} ")
-            name.setStyleSheet(f"background: {tint}; font-weight: bold; padding: 2px 6px;")
+            name.setStyleSheet(f"background: {tint}; color: black; font-weight: bold; "
+                               "padding: 2px 6px;")
             box = QComboBox()
             box.currentIndexChanged.connect(self._columns_changed)
             self.col[field] = box
@@ -108,12 +110,13 @@ class NewDeploymentForm(QWidget):
         self.preview = QTableWidget()
         self.preview.setEditTriggers(QTableWidget.NoEditTriggers)
         self.file_info = QLabel("")
-        self.file_info.setStyleSheet("color: #555;")
+        theme.role(self.file_info, "note")
 
         back = QPushButton("Back")
         back.clicked.connect(self.back.emit)
         go = QPushButton("Continue")
         go.setDefault(True)
+        theme.primary(go)
         go.clicked.connect(self._continue)
         buttons = QHBoxLayout()
         buttons.addWidget(back)
@@ -158,7 +161,7 @@ class NewDeploymentForm(QWidget):
         has_sheet = os.path.isfile(sheet)
         self.open_btn.setVisible(has_sheet)
         self.folder_note.setText(
-            "<span style='color:#a00'>This deployment already has a settings sheet "
+            "<span style='color:#DA1A32'>This deployment already has a settings sheet "
             "(it was set up before).</span> Open it as an existing deployment, or carry on "
             "to set it up again from scratch." if has_sheet else "")
         prefill = read_settings_sheet(sheet) if has_sheet else {}
@@ -167,7 +170,7 @@ class NewDeploymentForm(QWidget):
         self.file.clear()
         self.file.addItems([label for label, _ in self.files])
         if not self.files:
-            self.folder_note.setText("<span style='color:#a00'>No data files found in "
+            self.folder_note.setText("<span style='color:#DA1A32'>No data files found in "
                                      "Data\\Processed or Data\\Raw.</span>")
         names = [f for _, f in self.files]
         if prefill.get("rawFile") in names:
@@ -241,6 +244,7 @@ class NewDeploymentForm(QWidget):
                 item = QTableWidgetItem("" if math.isnan(v) else f"{v:g}")
                 if c + 1 in used:
                     item.setBackground(QBrush(QColor(used[c + 1][1])))
+                    item.setForeground(QBrush(QColor("black")))     # readable in dark mode too
                 self.preview.setItem(r, c, item)
         self.preview.resizeColumnsToContents()
 

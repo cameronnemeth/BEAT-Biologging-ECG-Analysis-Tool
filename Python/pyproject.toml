@@ -15,7 +15,7 @@
 
 [project]
 name = "beat"
-version = "6.0.0.dev0"            # "dev" = still being built; becomes 6.0.0 at release
+version = "6.0.0"
 description = "BEAT: Biologging ECG Analysis Tool. Semi-automated R-wave detection and interactive review for ECG tag data."
 authors = [{ name = "Cameron Nemeth", email = "ncnemeth@hawaii.edu" }]
 requires-python = ">=3.10"        # oldest Python version BEAT will run on
@@ -30,6 +30,11 @@ dependencies = [
     "pyqtgraph>=0.14",            # fast interactive plots (drag, zoom) on top of Qt
 ]
 
+# Only needed to BUILD the Windows / Mac app (build_windows.bat):
+#     .venv\Scripts\python -m pip install -e .[build]
+[project.optional-dependencies]
+build = ["pyinstaller"]
+
 # --- Technical settings for the installer (no need to read further) ----------
 [build-system]
 requires = ["setuptools>=64"]
@@ -37,3 +42,6 @@ build-backend = "setuptools.build_meta"
 
 [tool.setuptools.packages.find]
 include = ["beat*"]               # the app's code lives in the "beat" folder
+
+[tool.setuptools.package-data]
+beat = ["resources/*"]            # the icon files go with the code
