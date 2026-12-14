@@ -33,7 +33,7 @@ dependencies = [
 # Only needed to BUILD the Windows / Mac app (build_windows.bat):
 #     .venv\Scripts\python -m pip install -e .[build]
 [project.optional-dependencies]
-build = ["pyinstaller"]
+build = ["pyinstaller", "pillow"]     # pillow: makes the Mac icon from the PNG
 
 # --- Technical settings for the installer (no need to read further) ----------
 [build-system]
