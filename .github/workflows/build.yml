@@ -61,7 +61,14 @@ jobs:
       - name: Install BEAT and the build tools
         run: |
           python -m pip install --upgrade pip
-          python -m pip install -e ".[build]"
+          # numba (it only makes detection faster) has no ready-made version for
+          # some computers (e.g. Intel Macs): then build without it. Same results;
+          # detection takes a few seconds longer.
+          if ! python -m pip install --only-binary=numba,llvmlite -e ".[build]"; then
+            echo "numba not available here: building without it"
+            python -m pip install numpy scipy pandas PySide6 "pyqtgraph>=0.14" pyinstaller pillow
+            python -m pip install -e . --no-deps
+          fi
 
       - name: Build the app
         run: python -m PyInstaller BEAT.spec --noconfirm --clean
