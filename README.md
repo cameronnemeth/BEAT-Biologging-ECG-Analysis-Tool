@@ -16,7 +16,7 @@ lets you review and edit them, saving the results and the settings used.
 
 | | **BEAT app (version 6)** | **BEAT for MATLAB (version 5.0)** |
 |---|---|---|
-| What it is | A stand-alone app (Windows now; Mac coming soon) | A MATLAB script |
+| What it is | A stand-alone app for Windows and Mac | A MATLAB script |
 | Needs | Nothing else: download, unzip, run | MATLAB (licence) and its Signal Processing Toolbox |
 | Folder | [`Python/`](Python) | [`MATLAB/`](MATLAB) |
 | Status | **Recommended.** New features are added here | Final version: no further updates |
@@ -26,7 +26,9 @@ detection were checked to match MATLAB v5.0 exactly, and both read and write
 the same files, so a deployment started in one can be opened in the other. The
 differences are listed in [`Python/CHANGELOG.md`](Python/CHANGELOG.md).
 
-## Getting the app (Windows)
+## Getting the app
+
+### Windows
 
 1. Download `BEAT-<version>-Windows.zip` from the
    [Releases page](https://github.com/cameronnemeth/BEAT-Biologging-ECG-Analysis-Tool/releases).
@@ -38,8 +40,29 @@ differences are listed in [`Python/CHANGELOG.md`](Python/CHANGELOG.md).
 4. The app is not signed yet, so the first time Windows may say "Windows
    protected your PC": click **More info**, then **Run anyway**.
 
-To update, replace the BEAT folder with the new one. Your preferences and your
-data are kept.
+### Mac
+
+1. Download the Mac zip from the
+   [Releases page](https://github.com/cameronnemeth/BEAT-Biologging-ECG-Analysis-Tool/releases):
+   `BEAT-<version>-Mac-AppleSilicon.zip` for Macs with an Apple chip (M1, M2, ...)
+   or `BEAT-<version>-Mac-Intel.zip` for Macs with an Intel processor (Apple
+   menu → About This Mac shows which).
+2. Unzip it and drag **BEAT.app** into **Applications**.
+3. The app is not signed yet, so the first time macOS says "BEAT" Not Opened:
+   click **Done** (not Move to Trash), then open **System Settings → Privacy &
+   Security**, scroll down to "BEAT" was blocked… and click **Open Anyway**. After
+   that it opens normally. (If there is no Open Anyway button, open Terminal and
+   run `xattr -dr com.apple.quarantine /Applications/BEAT.app`.)
+4. On a Mac, Cmd does what Ctrl does (e.g. Cmd+S saves).
+
+**Drives shared with Windows:** a Mac can read, but not write to, a drive
+formatted for Windows (NTFS), so BEAT cannot save there. Use a drive formatted
+as exFAT (both systems can write to it) or a folder on the Mac itself.
+
+### Updating
+
+Replace the BEAT folder (Windows) or BEAT.app (Mac) with the new one. Your
+preferences and your data are kept.
 
 ## Your data: the project folder
 

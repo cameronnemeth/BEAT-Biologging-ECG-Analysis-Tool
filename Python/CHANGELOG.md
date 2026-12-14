@@ -63,6 +63,10 @@ under "Changed from MATLAB v5.0". Newest first; dates are day-month-year.
   (`<deployment>_imported_python.npz`) makes reopening fast.
 - If a sheet is open in Excel when saving, a popup asks to close it and
   Retry (or Skip); edits stay in the window.
+- **Windows and Mac apps** (Mac: Apple chip and Intel), built automatically
+  by GitHub for each release. If the project folder cannot be written to
+  (e.g. a Windows-formatted drive on a Mac), BEAT still opens the data and
+  says so, instead of stopping.
 
 ### Changed from MATLAB v5.0
 - **Starting values for a new deployment**: filter and detection settings

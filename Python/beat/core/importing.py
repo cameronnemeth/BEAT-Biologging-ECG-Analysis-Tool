@@ -367,10 +367,21 @@ def import_data(project_dir, deployment, settings, ask_reimport=None):
             f"Sampling rate: {fs:g} Hz ({rate_note})\n")
 
     # --- Save the quick-load copy -----------------------------------------------------
-    np.savez(cache_file, columns=np.array(list(data.columns)), fs=fs, channel_key=key,
-             raw_file=settings["rawFile"], info=info,
-             **{c: data[c].to_numpy() for c in data.columns})
-    print(f"Read in {clock.perf_counter() - start:.1f} s. Saved quick-load copy: {cache_file}")
+    # (Only a speed-up: if the folder cannot be written, e.g. a drive a Mac can
+    # only read, BEAT carries on without it and reads the data file each time.)
+    try:
+        np.savez(cache_file, columns=np.array(list(data.columns)), fs=fs, channel_key=key,
+                 raw_file=settings["rawFile"], info=info,
+                 **{c: data[c].to_numpy() for c in data.columns})
+        print(f"Read in {clock.perf_counter() - start:.1f} s. Saved quick-load copy: {cache_file}")
+    except OSError as err:
+        print(f"Read in {clock.perf_counter() - start:.1f} s. Could not save the quick-load "
+              f"copy ({err}); the data file is read again next time.")
+        warnings.append("This folder cannot be written to, so BEAT cannot save anything here "
+                        f"(results, settings or progress):\n{os.path.dirname(cache_file)}\n\n"
+                        "You can look at the data, but use View only, or copy the project "
+                        "folder somewhere BEAT can save to. (On a Mac this usually means the "
+                        "drive is formatted for Windows (NTFS), which a Mac can only read.)")
 
     return ImportResult(data, fs, info + _basic_checks(data, fs), warnings)
 
