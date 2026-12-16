@@ -55,10 +55,15 @@ click **More info**, then **Run anyway**.
 2. Change the version number in BOTH `beat/__init__.py` and
    `pyproject.toml` (e.g. 6.0.0 -> 6.0.1 for a fix, 6.1.0 for a new feature),
    and add what changed to `CHANGELOG.md`.
-3. Double-click `build_windows.bat`, test `dist\BEAT\BEAT.exe`, then share
-   the new zip. Users delete their old BEAT folder and unzip the new one:
-   their settings and preferences are kept (they live in their own
-   AppData folder, not in the BEAT folder) and their data are untouched.
+3. Commit and push (GitHub Desktop).
+4. On github.com: Releases -> Draft a new release -> tag `v<version>` ->
+   Publish release (attach nothing). GitHub then builds the Windows and Mac
+   zips itself (`.github/workflows/build.yml`, about 5 minutes) and adds them
+   to the release.
+
+Users update by replacing their BEAT folder (Windows) or BEAT.app (Mac):
+their settings and preferences are kept (they live in their own AppData /
+Library folder, not in the app) and their data are untouched.
 
 To change the icon, replace the files in `beat/resources` with the same
 names (`beat_icon.png` 256 x 256, `beat_icon_1024.png` 1024 x 1024 and
