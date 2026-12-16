@@ -1,11 +1,11 @@
 # BEAT (Python version): for developers
 
 This folder holds the Python version of BEAT, the Biologging ECG Analysis
-Tool. It is being converted from MATLAB BEAT v5.0 (the `.m` file in this
-repository) into a stand-alone app for Windows and Mac.
+Tool: a stand-alone app for Windows and Mac, converted from MATLAB BEAT v5.0
+(in the `MATLAB` folder of this repository).
 
-**Status:** version 6.0.0. See CHANGELOG.md for what matches MATLAB v5.0
-and what changed.
+See CHANGELOG.md for the current version, what is new in each one, and what
+matches or differs from MATLAB v5.0.
 
 ## Running BEAT from the code (Windows)
 

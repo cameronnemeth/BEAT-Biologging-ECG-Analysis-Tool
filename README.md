@@ -61,7 +61,11 @@ as exFAT (both systems can write to it) or a folder on the Mac itself.
 
 ### Updating
 
-Replace the BEAT folder (Windows) or BEAT.app (Mac) with the new one. Your
+Click **Check for updates** (top right in BEAT, beside the version number) to see
+if there is a newer version; it opens the download page. (Version 6.0.0 does not
+have this button: look on the Releases page.)
+
+To update, replace the BEAT folder (Windows) or BEAT.app (Mac) with the new one. Your
 preferences and your data are kept.
 
 ## Your data: the project folder
