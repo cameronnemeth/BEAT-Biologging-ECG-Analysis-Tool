@@ -17,13 +17,15 @@
 #
 # MARKERS (as v5.0)
 #   red circle    = certain beat (Certainty 1)
-#   green circle  = possible beat (Certainty 2)
+#   green circle  = uncertain beat (Certainty 2; "possible" in v5.0)
 #   red x         = certain beat with no known beat before it (NoPriorBeat 1)
 #   gold circle   = arrhythmia; gold x = arrhythmia with no beat before it (v5.0: orange)
 #   black ring    = the beat has a comment
 # Markers sit a little above their peak (Marker gap, 5% of the visible
 # height). Hover over a marker: its heart rate and RR interval (or "no
-# prior beat"), "arrhythmia", and its comment.
+# prior beat"), "arrhythmia", and its comment. Preferences can also show the
+# heart rate above every beat (HR labels), and switch the hover label off
+# (comments still show when hovering).
 # MOVING: drag = move along time, scroll = zoom, Left / Right arrow keys =
 # back / forward by 80% of the window (click the plot first so it has the
 # keyboard).
@@ -58,7 +60,8 @@ from PySide6.QtCore import Qt, QTimer, Signal
 from PySide6.QtGui import QKeySequence, QShortcut
 from PySide6.QtWidgets import (QCheckBox, QComboBox, QDoubleSpinBox, QFrame, QGridLayout,
                                QHBoxLayout, QLineEdit, QMessageBox,
-                               QInputDialog, QLabel, QPushButton, QTabWidget, QVBoxLayout,
+                               QInputDialog, QLabel, QPushButton, QRadioButton, QTabWidget,
+                               QVBoxLayout,
                                QWidget)
 
 from beat import preferences
@@ -125,9 +128,13 @@ class ReviewTab(QWidget):
         # low/high = the slow/fast cut-offs (bpm), fixed between steps;
         # cur = time of the beat being checked (the star), last = its time
         # after it was edited (star hidden); state = its colour/x/arrhythmia
-        # when it got the star (a change = it was edited)
+        # when it got the star (a change = it was edited); which = the list
+        # being stepped through (the panel's tabs, EXT_LISTS); certainty =
+        # only red (1) or green (2) extreme beats, None = both
         self.ext = dict(on=False, mode=mode, pct=pct, num=num, low=-np.inf, high=np.inf,
-                        cur=None, last=None, state=None, arr_only=False, zoomed=False)
+                        cur=None, last=None, state=None, which="extreme", certainty=None,
+                        zoomed=False)
+        self.ext_looped = set()               # lists that loop round without asking (after one OK)
         self.crop = None                      # (from, to) s: the Extreme beats time range
         self.review_range = None              # where Review was (restored when you go back)
         self.ext_range = None                 # where Extreme beats was
@@ -327,10 +334,31 @@ class ReviewTab(QWidget):
             self.pref_boxes[name] = spin
         defaults = QPushButton("Defaults")
         defaults.setToolTip("Your preferences back to BEAT's defaults (snap 100 ms, click "
-                            "tolerance 8 px, marker gap 5%, window 20 s)")
+                            "tolerance 8 px, marker gap 5%, window 20 s, HR labels off, hover "
+                            "labels on)")
         defaults.setStyleSheet("font-weight: normal;")
         defaults.clicked.connect(self._pref_defaults)
         grid.addWidget(defaults, 3, 0, alignment=Qt.AlignLeft)
+        # Tick boxes beside Defaults: the labels
+        row = QHBoxLayout()
+        row.setSpacing(16)
+        for name, label, desc in (
+                ("hrLabels", "Show HR labels",
+                 "The heart rate above every beat, in the beat's colour (x's have none). When "
+                 "beats are close together the labels stack up to 3 rows; those that still do "
+                 "not fit are hidden until you zoom in."),
+                ("hoverLabels", "Show hover labels",
+                 "Heart rate and RR interval when the pointer is on a marker. Comments always "
+                 "show when hovering, also with this off.")):
+            box = QCheckBox(label)
+            box.setStyleSheet("font-weight: normal;")
+            box.setToolTip(desc)
+            box.setChecked(bool(self.prefs[name]))
+            box.toggled.connect(lambda on, n=name: self._pref_set(n, int(on)))
+            row.addWidget(box)
+            self.pref_boxes[name] = box
+        row.addStretch()
+        grid.addLayout(row, 3, 1, 1, 5)
         grid.setRowStretch(4, 1)
         return tabs
 
@@ -339,12 +367,16 @@ class ReviewTab(QWidget):
         (the window length is used from the next review)."""
         self.prefs[name] = value
         preferences.set_review_pref(name, value)
-        if name == "markerGapPct" and self.beats is not None:
+        if name in ("markerGapPct", "hrLabels") and self.beats is not None:
             self._draw_markers()
 
     def _pref_defaults(self):
         for name, default in preferences.REVIEW_PREF_DEFAULTS.items():
-            self.pref_boxes[name].setValue(default)          # saves and applies each one
+            box = self.pref_boxes[name]                      # saves and applies each one
+            if isinstance(box, QCheckBox):
+                box.setChecked(bool(default))
+            else:
+                box.setValue(default)
 
     def _auto_x_set(self, on):
         """Automatic x's ticked / unticked. Off: nothing changes now, and no
@@ -454,6 +486,8 @@ class ReviewTab(QWidget):
         self.ext.update(on=False, cur=None, last=None, state=None, zoomed=False)
         self.crop, self.review_range, self.ext_range, self.ext_waiting = None, None, None, None
         self.ext_panel.hide()
+        self.ext_colour[None].setChecked(True)           # Red / Green / Both: back to Both
+        self.ext_looped = set()
         self.view.y_clip = None
         self.ext_from.clear()
         self.ext_to.clear()
@@ -532,6 +566,7 @@ class ReviewTab(QWidget):
     def _draw_markers(self):
         """Red, green and gold (arrhythmia) circles, red and gold x's, rings."""
         self._hide_hover()                                 # markers moving: hide any label
+        self.view.clear_labels()                           # (drawn again below, if on)
         b = self.beats
         y = self._beat_heights()
         x = b.no_prior
@@ -555,9 +590,25 @@ class ReviewTab(QWidget):
             self.view.set_markers("star", [star[0]], [star[1]], star[2], size=22,
                                   gap_pct=self.prefs["markerGapPct"], symbol="star",
                                   width=1.5)
+        if self.prefs["hrLabels"]:
+            self._draw_hr_labels(y, star)
         if self.ext["on"]:
             self.ext_counter.setText(self._ext_counter_text())
         self._update_counts()
+
+    def _draw_hr_labels(self, y, star):
+        """The heart rate above every beat (the HR labels preference), in the
+        beat's colour. None on x's and the first beat: no heart rate."""
+        b = self.beats
+        _, hr = heart_rates(b)
+        text = ["" if np.isnan(v) else f"{v:.1f} bpm" for v in hr]
+        colours = [ORANGE if a else (GREEN if c == 2 else RED)
+                   for a, c in zip(b.arrhythmia, b.certainty)]
+        # Marker sizes (px from the middle): circle or x, comment ring, star
+        radius = np.where([c != "" for c in b.comment], 10.0, np.where(b.no_prior, 8.0, 5.0))
+        if star is not None:
+            radius[b.time == star[0]] = 12.0
+        self.view.set_labels(b.time, y, text, colours, radius)
 
     def _update_counts(self):
         """The count line, plus the selected span's count while selecting."""
@@ -584,13 +635,18 @@ class ReviewTab(QWidget):
         if abs(b.time[k] - xt) > tol:
             self._hide_hover()
             return
-        rr, hr = heart_rates(b)
-        lines = ["no prior beat"] if (b.no_prior[k] or k == 0) else \
-            [f"{hr[k]:.1f} bpm (RR {rr[k]:.2f} s)"]
-        if b.arrhythmia[k]:
-            lines.append("arrhythmia")
+        lines = []
+        if self.prefs["hoverLabels"]:                      # (off: only a comment shows)
+            rr, hr = heart_rates(b)
+            lines = ["no prior beat"] if (b.no_prior[k] or k == 0) else \
+                [f"{hr[k]:.1f} bpm (RR {rr[k]:.2f} s)"]
+            if b.arrhythmia[k]:
+                lines.append("arrhythmia")
         if b.comment[k]:
             lines.append(f"Comment: {b.comment[k]}")
+        if not lines:
+            self._hide_hover()
+            return
         x0, x1 = self.view.view_range()
         dx = 10 * self.view.seconds_per_pixel()            # 10 pixels to the side
         right_side = b.time[k] > x0 + 0.7 * (x1 - x0)       # near the right edge: label on the left
@@ -669,6 +725,12 @@ class ReviewTab(QWidget):
     # one at a time. x's, arrhythmias and the beat after each are left out of
     # the list (they are still drawn as usual).
     # -------------------------------------------------------------------------
+    EXT_LISTS = [  # the panel's tabs, in order: list name, one, many (for the messages)
+        ("extreme", "Extreme beat", "Extreme beats"),
+        ("arrhythmia", "Arrhythmia", "Arrhythmias"),
+        ("uncertain", "Uncertain beat", "Uncertain beats"),
+    ]
+
     def _extreme_panel(self):
         panel = QFrame()
         panel.setFrameShape(QFrame.StyledPanel)
@@ -684,13 +746,36 @@ class ReviewTab(QWidget):
         self.ext_counter.setWordWrap(True)
         box.addWidget(self.ext_counter)
 
-        # Two tabs: the extreme beats, or the arrhythmias (each one at a time)
+        # Three tabs: the extreme beats, the arrhythmias or the uncertain beats
+        # (each one at a time)
         self.ext_tabs = QTabWidget()
         page = QWidget()
         pbox = QVBoxLayout(page)
-        pbox.addWidget(note("The slowest and fastest heart rates, one at a time: the beat being "
-                            "checked is a star. x's, arrhythmias and the beat after each are "
-                            "left out of the list (still shown on the plot). Edit as usual."))
+        pbox.addWidget(note("The slowest and fastest heart rates, one at a time (the star). Not "
+                            "listed: x's, arrhythmias and the beat after each."))
+        # Red / Green / Both: which of the extreme beats to step through
+        row = QHBoxLayout()
+        row.addWidget(QLabel("Step through:"))
+        self.ext_colour = {}                              # certainty (None = both) -> button
+        for certainty, label, colour in ((1, "Red", RED), (2, "Green", GREEN),
+                                         (None, "Both", None)):
+            btn = QRadioButton(label)
+            # Word and dot in the beats' colour; a clear ring, also in dark mode
+            btn.setStyleSheet(
+                (f"QRadioButton {{ color: rgb{colour}; font-weight: bold; }}" if colour else "")
+                + "QRadioButton::indicator { width: 11px; height: 11px; border-radius: 6px;"
+                  " border: 1px solid #8A8A8A; background: transparent; }"
+                + f"QRadioButton::indicator:checked {{ background: rgb{colour or ORANGE}; }}")
+            btn.setFocusPolicy(Qt.NoFocus)                # (the arrow keys stay with the plot)
+            btn.setToolTip("Which of the extreme beats Previous / Next go to: red (certain), "
+                           "green (uncertain) or both. Every beat stays on the plot, and the "
+                           "cut-offs do not change. Both again each time a deployment opens.")
+            btn.setChecked(certainty is None)
+            btn.toggled.connect(lambda on, c=certainty: self._ext_set_colour(c) if on else None)
+            self.ext_colour[certainty] = btn
+            row.addWidget(btn)
+        row.addStretch()
+        pbox.addLayout(row)
         self.ext_mode = QComboBox()
         self.ext_mode.addItems(["Percent of beats (total)", "Number of beats (total)"])
         self.ext_mode.setCurrentIndex(1 if self.ext["mode"] == "num" else 0)
@@ -704,8 +789,8 @@ class ReviewTab(QWidget):
         row.addWidget(self.ext_value)
         row.addWidget(self.ext_each, stretch=1)
         pbox.addLayout(row)
-        pbox.addWidget(note("The total, split evenly: 5% = 2.5% slowest + 2.5% fastest; 100 = "
-                            "50 slowest + 50 fastest. Uses the time range, if set."))
+        pbox.addWidget(note("The total, split evenly between slowest and fastest. Uses the "
+                            "time range, if set."))
         self.ext_count = QLabel("")
         self.ext_count.setWordWrap(True)
         pbox.addWidget(self.ext_count)
@@ -721,7 +806,19 @@ class ReviewTab(QWidget):
         pbox.addWidget(self.arr_count)
         pbox.addStretch()
         self.ext_tabs.addTab(page, "Arrhythmias")
-        self.ext_tabs.currentChanged.connect(lambda i: self._ext_set_arr_only(i == 1))
+
+        page = QWidget()
+        pbox = QVBoxLayout(page)
+        pbox.addWidget(note("Every uncertain beat (green), one at a time: the one being checked "
+                            "is a star. Uses the time range, if set. Edit as usual (Shift+click "
+                            "on it: green to red)."))
+        self.unc_count = QLabel("")
+        self.unc_count.setWordWrap(True)
+        pbox.addWidget(self.unc_count)
+        pbox.addStretch()
+        self.ext_tabs.addTab(page, "Uncertain")
+        self.ext_tabs.setUsesScrollButtons(False)         # always show all three tabs
+        self.ext_tabs.currentChanged.connect(lambda i: self._ext_set_list(self.EXT_LISTS[i][0]))
         box.addWidget(self.ext_tabs)
 
         row = QHBoxLayout()
@@ -735,9 +832,7 @@ class ReviewTab(QWidget):
         row.addWidget(prev)
         row.addWidget(nxt)
         box.addLayout(row)
-        box.addWidget(note("Previous / Next (or the down / up arrow keys) go to each one in "
-                           "time order, centred with about 5 beats on each side. All the "
-                           "normal controls still work."))
+        box.addWidget(note("Or the ↓ / ↑ arrow keys (in time order)."))
 
         rng = QLabel("Time range")
         rng.setStyleSheet("font-weight: bold;")
@@ -764,10 +859,9 @@ class ReviewTab(QWidget):
         row.addWidget(crop)
         row.addWidget(whole)
         box.addLayout(row)
-        box.addWidget(note("Click Set start, then click the plot (or type a time); the same "
-                           "for Set end. Crop to range: only beats inside it are used, and the "
-                           "view stays inside it (e.g. one dive). Empty = the start / end of "
-                           "the recording."))
+        box.addWidget(note("Click Set start / Set end, then the plot (or type a time). Crop to "
+                           "range: only beats inside it are used, and the view stays inside it "
+                           "(e.g. one dive)."))
         box.addStretch()
         self._ext_show_value()
         return panel
@@ -833,27 +927,45 @@ class ReviewTab(QWidget):
 
     def _ext_flags(self):
         return extreme_flags(self.beats, self.ext["low"], self.ext["high"], self._in_range(),
-                             self.ext["arr_only"])
+                             self.ext["which"], self.ext["certainty"])
+
+    def _ext_names(self):
+        """(one, many) names of what is being stepped through, e.g.
+        ("Extreme beat", "Extreme beats") or "Green extreme beats"."""
+        one, many = {name: (a, b) for name, a, b in self.EXT_LISTS}[self.ext["which"]]
+        if self.ext["which"] == "extreme" and self.ext["certainty"] is not None:
+            colour = {1: "Red", 2: "Green"}[self.ext["certainty"]]
+            one, many = f"{colour} {one.lower()}", f"{colour} {many.lower()}"
+        return one, many
 
     def _ext_update_text(self):
         flag, n_slow, n_fast = self._ext_flags()
         where = " (in the range)" if self.crop else ""
-        if self.ext["arr_only"]:
+        if self.ext["which"] == "uncertain":
+            self.unc_count.setText(f"= {n_slow} uncertain beat{'s' if n_slow != 1 else ''}{where}"
+                                   if n_slow else f"No uncertain beats{where}.")
+            return
+        if self.ext["which"] == "arrhythmia":
             self.arr_count.setText(f"= {n_slow} arrhythmia{'s' if n_slow != 1 else ''}{where}"
                                    if n_slow else f"No arrhythmias marked{where}.")
             return
-        if n_slow + n_fast == 0:
+        colour = {1: "red", 2: "green"}.get(self.ext["certainty"])
+        total = n_slow + n_fast
+        if colour:                                        # all the extreme beats, both colours
+            total = int(extreme_flags(self.beats, self.ext["low"], self.ext["high"],
+                                      self._in_range())[0].sum())
+        if total == 0:
             self.ext_count.setText("No beats with a heart rate here.")
         else:
-            self.ext_count.setText(f"= {n_slow + n_fast} beats{where}<br>"
+            n = f"{n_slow + n_fast} {colour} of {total}" if colour else f"{total}"
+            self.ext_count.setText(f"= {n} beats{where}<br>"
                                    f"{n_slow} slow (≤ {self.ext['low']:.1f} bpm)<br>"
                                    f"{n_fast} fast (≥ {self.ext['high']:.1f} bpm)")
 
     def _ext_counter_text(self):
         flag, _, _ = self._ext_flags()
         tf = self.beats.time[flag]
-        one, many = (("Arrhythmia", "Arrhythmias") if self.ext["arr_only"]
-                     else ("Extreme beat", "Extreme beats"))
+        one, many = self._ext_names()
         if tf.size == 0:
             txt = f"{many}: none here"
         else:
@@ -876,7 +988,7 @@ class ReviewTab(QWidget):
         self.ext["last"] = None
         flag, _, _ = self._ext_flags()
         tf = self.beats.time[flag]
-        what = "arrhythmias" if self.ext["arr_only"] else "extreme beats"
+        what = self._ext_names()[1].lower()
         if tf.size == 0:
             self.status.setText(f"No {what} here.")
             return
@@ -888,13 +1000,36 @@ class ReviewTab(QWidget):
         else:
             cand = tf[tf > cur] if direction > 0 else tf[tf < cur]
             nxt = (cand[0] if direction > 0 else cand[-1]) if cand.size else None
-        if nxt is None:
-            self.status.setText(f"No more {what} " + ("after this one (last)." if direction > 0
-                                                       else "before this one (first)."))
-            return
+        if nxt is None:                                   # past the end: loop round
+            if tf.size == 1 and tf[0] == cur:
+                self.status.setText(f"No other {what}.")
+                return
+            if not self._ext_ask_loop(direction, what):
+                return
+            nxt = tf[0] if direction > 0 else tf[-1]
         self.status.setText("")
         self.ext["cur"] = float(nxt)
         self._ext_show()
+
+    def _ext_ask_loop(self, direction, what):
+        """Next at the last one / Previous at the first one: the first time, a
+        popup says so (OK = loop round, Cancel = stay here). After an OK the
+        same list loops without asking, until another deployment opens.
+        True = go on."""
+        this_list = (self.ext["which"], self.ext["certainty"], self.crop, direction)
+        if this_list in self.ext_looped:
+            return True
+        end, start = ("last", "first") if direction > 0 else ("first", "last")
+        box = QMessageBox(QMessageBox.Information, f"The {end} one",
+                          f"No more {what} {'after' if direction > 0 else 'before'} this one.\n\n"
+                          f"OK: go to the {start} one.", parent=self)
+        box.setStandardButtons(QMessageBox.Ok | QMessageBox.Cancel)
+        box.setDefaultButton(QMessageBox.Ok)
+        ok = box.exec() == QMessageBox.Ok
+        if ok:
+            self.ext_looped.add(this_list)
+        self.view.setFocus()                              # arrow keys work straight away
+        return ok
 
     def _ext_go_first(self):
         flag, _, _ = self._ext_flags()
@@ -1003,10 +1138,25 @@ class ReviewTab(QWidget):
         if self.ext["on"]:
             self._ext_recompute()
 
-    def _ext_set_arr_only(self, on):
-        """Only arrhythmias: straight to the first one (or the first extreme
-        beat when unticked)."""
-        self.ext["arr_only"] = on
+    def _ext_set_colour(self, certainty):
+        """Red / Green / Both: changes which extreme beats are stepped
+        through, keeping your place: the beat being checked keeps its star if
+        it is in the new list; if not, Previous / Next carry on from there."""
+        self.ext["certainty"] = certainty
+        if not self.ext["on"] or self.beats is None:
+            return
+        cur = self.ext["cur"]
+        if cur is not None:
+            flag, _, _ = self._ext_flags()
+            if not np.any(self.beats.time[flag] == cur):
+                self.ext.update(cur=None, last=cur, state=None)
+        self._ext_recompute()
+        self.view.setFocus()                              # arrow keys work straight away
+
+    def _ext_set_list(self, which):
+        """Another tab of the panel (extreme beats, arrhythmias or uncertain
+        beats): straight to the first one of that list."""
+        self.ext["which"] = which
         self.ext["cur"] = self.ext["last"] = None
         self.ext_range = None
         if self.ext["on"]:
@@ -1114,7 +1264,7 @@ class ReviewTab(QWidget):
         ctrl = "Cmd" if __import__("sys").platform == "darwin" else "Ctrl"
         bar = " &nbsp;|&nbsp; "
         self.legend.setText(
-            f"{RED_DOT} certain beat &nbsp;&nbsp; {GREEN_DOT} possible beat &nbsp;&nbsp; "
+            f"{RED_DOT} certain beat &nbsp;&nbsp; {GREEN_DOT} uncertain beat &nbsp;&nbsp; "
             f"{RED_X} no beat before it &nbsp;&nbsp; {ORANGE_DOT} arrhythmia "
             f"&nbsp;&nbsp; {sym(theme_ring(), '○')} has a comment")
         self.help.setText(

@@ -19,7 +19,8 @@
 
 import numpy as np
 import pyqtgraph as pg
-from PySide6.QtCore import Qt, Signal
+from PySide6.QtCore import QPointF, QRectF, Qt, Signal
+from PySide6.QtGui import QFontMetricsF, QPainter, QPainterPath
 
 # White background and black axes, like MATLAB. antialias = smooth lines.
 pg.setConfigOptions(background="w", foreground="k", antialias=True)   # (theme.py sets these)
@@ -42,6 +43,136 @@ class TimeViewBox(pg.ViewBox):
             ev.accept()
             return
         super().mouseDragEvent(ev, axis)
+
+
+# -----------------------------------------------------------------------------
+# Labels above the markers (the Review tab's heart rate labels)
+# -----------------------------------------------------------------------------
+LABEL_ROWS = 3            # crowded labels step up to this many rows; the rest are hidden
+LABEL_GAP_PX = 3          # space between a marker and its label, and between rows
+LABEL_PAD_PX = 4          # space between the text and its outline, left and right
+LABEL_CHUNK = 32          # beats are placed in blocks of this many (see _place)
+
+
+class MarkerLabels(pg.UIGraphicsItem):
+    """A small rounded box with a text above each marker, outline and text in
+    the marker's colour, no fill. Sizes are in screen pixels, so they look
+    the same at any zoom. The mouse ignores them: clicking, dragging,
+    scrolling and hovering work as if they were not there."""
+
+    def __init__(self, view, font):
+        super().__init__()
+        self.view = view                  # the TraceView
+        self.font = font
+        self.x = self.y = self.radius = np.array([])
+        self.text, self.colors = [], []
+        self.setZValue(50)                # over the markers, under the hover label
+        self.setAcceptedMouseButtons(Qt.NoButton)
+
+    def set_labels(self, x, y, text, colors, radius):
+        """x, y = the peak of EVERY marker, in time order (y before the marker
+        gap is added); text = its label ("" = no label, but other labels
+        still stay off its marker); radius = the marker's size (px)."""
+        self.x, self.y = np.asarray(x, float), np.asarray(y, float)
+        self.text, self.colors = list(text), list(colors)
+        self.radius = np.asarray(radius, float)
+        fm = QFontMetricsF(self.font)
+        self.height = fm.height() + 2
+        widths = {t: fm.horizontalAdvance(t) + 2 * LABEL_PAD_PX for t in set(self.text) if t}
+        self.width = np.array([widths.get(t, 0.0) for t in self.text])
+        self.update()
+
+    def shape(self):
+        return QPainterPath()             # nothing for the mouse to hit
+
+    def place(self, x0, x1, x_per_px, y_per_px, lift):
+        """Where the labels go: a list of (beat number, left, top, distance
+        from marker to label top), in pixels (x = time / x_per_px; y counts
+        downwards). Each label goes just above its marker if it fits there,
+        else one or two rows higher, else it is left out. If fewer than about
+        half would fit (zoomed far out), none are shown.
+
+        Same beats, same zoom -> same rows, so labels do not jump about while
+        moving along time: beats are placed in fixed blocks of LABEL_CHUNK,
+        first the even-numbered blocks (which do not depend on anything
+        else), then the odd-numbered ones, which fit in around them."""
+        i0, i1 = np.searchsorted(self.x, [x0, x1])
+        wide = self.width[i0:i1]
+        if not wide.any() or wide.sum() > 2 * LABEL_ROWS * (x1 - x0) / x_per_px:
+            return []
+        first = max(i0 // LABEL_CHUNK - 1, 0)
+        last = min((i1 - 1) // LABEL_CHUNK + 1, (self.x.size - 1) // LABEL_CHUNK)
+        blocks = [k for k in range(first, last + 1) if k % 2 == 0] + \
+                 [k for k in range(first, last + 1) if k % 2 == 1]
+        a, b = first * LABEL_CHUNK, min((last + 1) * LABEL_CHUNK, self.x.size)
+        px, py = self.x / x_per_px, -(self.y + lift) / y_per_px
+        taken = {}                        # column of the screen -> rectangles in it
+        col = 100.0                       # (only nearby rectangles are compared)
+
+        def columns(left, right):
+            return range(int(left // col), int(right // col) + 1)
+
+        def free(left, top, right, bottom):
+            return not any(left < r and right > l and top < bt and bottom > t
+                           for c in columns(left, right) for l, t, r, bt in taken.get(c, ()))
+
+        def take(*rect):
+            for c in columns(rect[0], rect[2]):
+                taken.setdefault(c, []).append(rect)
+
+        for i in range(a, b):             # no label on top of any marker
+            r = self.radius[i]
+            take(px[i] - r, py[i] - r, px[i] + r, py[i] + r)
+        out = []
+        for k in blocks:
+            for i in range(k * LABEL_CHUNK, min((k + 1) * LABEL_CHUNK, self.x.size)):
+                if not self.width[i]:
+                    continue
+                left, right = px[i] - self.width[i] / 2, px[i] + self.width[i] / 2
+                for row in range(LABEL_ROWS):
+                    up = self.radius[i] + LABEL_GAP_PX + self.height \
+                        + row * (self.height + LABEL_GAP_PX)
+                    if free(left, py[i] - up, right, py[i] - up + self.height):
+                        take(left, py[i] - up, right, py[i] - up + self.height)
+                        if i0 <= i < i1:
+                            out.append((i, left, py[i] - up, up))
+                        break
+        return out
+
+    def room_for(self, x0, x1, lo, hi, lift):
+        """The top of the y-axis needed so that no label in view is cut off
+        (hi itself if there is room already)."""
+        vb = self.view.main_plot.getViewBox()
+        w, h = vb.width(), vb.height()
+        if w < 10 or h < 10 * self.height:
+            return hi
+        top = hi
+        for _ in range(2):                # a new height can move a label up a row: check again
+            for i, _, _, up in self.place(x0, x1, (x1 - x0) / w, (top - lo) / h, lift):
+                share = (up + 2) / h
+                top = max(top, (self.y[i] + lift - share * lo) / (1 - share))
+        return top
+
+    def paint(self, p, *args):
+        vb = self.getViewBox()
+        if vb is None or not self.x.size:
+            return
+        (x0, x1), (y0, y1) = vb.viewRange()
+        w, h = vb.width(), vb.height()
+        if w < 1 or h < 1 or x1 <= x0 or y1 <= y0:
+            return
+        xpp, ypp = (x1 - x0) / w, (y1 - y0) / h
+        corner = p.transform().map(QPointF(x0, y1))     # the plot's top left corner
+        p.resetTransform()                # from here on: screen pixels
+        p.setRenderHint(QPainter.Antialiasing)
+        p.setFont(self.font)
+        p.setBrush(Qt.NoBrush)            # no fill
+        for i, left, top, _ in self.place(x0, x1, xpp, ypp, self.view.marker_lift()):
+            box = QRectF(corner.x() + left - x0 / xpp, corner.y() + top + y1 / ypp,
+                         self.width[i], self.height)
+            p.setPen(pg.mkPen(self.colors[i], width=1))
+            p.drawRoundedRect(box, 5, 5)
+            p.drawText(box, Qt.AlignCenter, self.text[i])
 
 
 class TraceView(pg.GraphicsLayoutWidget):
@@ -68,6 +199,7 @@ class TraceView(pg.GraphicsLayoutWidget):
         self.panels = []                  # list of (plot, data) pairs, top to bottom
         self.curves = []                  # the drawn line of each panel
         self.markers = {}                 # name -> markers drawn on the main panel
+        self.labels = None                # the labels above the markers (None = not shown)
         self.y_clip = None          # optional: function(x0, x1) -> (lo, hi) to zoom y
         self.vlines = {}                  # name -> list of lines (one per panel)
         self.drag_hook = None             # function(drag event, view box) -> True if it took the drag
@@ -84,6 +216,7 @@ class TraceView(pg.GraphicsLayoutWidget):
         (204, 0, 0) for red. The time axis is labelled on the bottom panel."""
         self.clear()
         self.panels, self.vlines, self.curves, self.markers = [], {}, [], {}
+        self.labels = None
         self.t = np.asarray(t, dtype=float)
         first = None
         for row, trace in enumerate(traces):
@@ -121,6 +254,7 @@ class TraceView(pg.GraphicsLayoutWidget):
             self.curves.append(curve)
         self.main_plot = self.panels[-1][0]
         self.main_plot.getViewBox().sigXRangeChanged.connect(self.fit_y)
+        self.main_plot.getViewBox().sigResized.connect(self._resized)
 
     def update_trace(self, index, y):
         """Replaces the data of panel number index (0 = top panel), e.g. the
@@ -149,6 +283,27 @@ class TraceView(pg.GraphicsLayoutWidget):
         item.setClipToView(True)                  # only draw the ones in view
         self.markers[name] = (item, x, y, gap_pct)
         self.fit_y()
+
+    def set_labels(self, x, y, text, colors, radius):
+        """Shows a label above each marker (see MarkerLabels.set_labels),
+        replacing any there were. The y-axis then leaves room for them."""
+        if self.labels is None:
+            self.labels = MarkerLabels(self, self.font())
+            self.main_plot.addItem(self.labels, ignoreBounds=True)
+        self.labels.set_labels(x, y, text, colors, radius)
+        self.fit_y()
+
+    def clear_labels(self):
+        """Takes the labels away; the y-axis is as without them again at the
+        next fit_y (e.g. the next set_markers)."""
+        if self.labels is not None:
+            self.main_plot.removeItem(self.labels)
+            self.labels = None
+
+    def _resized(self, *args):
+        """The plot changed size: the room for the labels changes with it."""
+        if self.labels is not None:
+            self.fit_y()
 
     def set_marker_gap(self, gap_pct):
         """Changes the gap above every marker (the Marker gap preference)."""
@@ -209,6 +364,8 @@ class TraceView(pg.GraphicsLayoutWidget):
                 lo, hi = clip
                 for item, mx, my, gap in self.markers.values():
                     item.setData(mx, my + gap / 100 * (hi - lo))
+                if self.labels is not None:             # room for the labels
+                    hi = self.labels.room_for(x0, x1, lo, hi, self.marker_lift())
                 p.setYRange(lo, hi, padding=0)
                 continue
             if p is self.main_plot and self.markers:
@@ -224,7 +381,10 @@ class TraceView(pg.GraphicsLayoutWidget):
             if hi == lo:                                # flat: avoid zero height
                 lo, hi = lo - 1, hi + 1
             pad = 0.05 * (hi - lo)
-            p.setYRange(lo - pad, hi + pad, padding=0)
+            top = hi + pad
+            if p is self.main_plot and self.labels is not None:   # room for the labels
+                top = self.labels.room_for(x0, x1, lo - pad, top, self.marker_lift())
+            p.setYRange(lo - pad, top, padding=0)
 
     # -------------------------------------------------------------------------
     def set_vline(self, name, x, color, label="", movable=False, on_moved=None):

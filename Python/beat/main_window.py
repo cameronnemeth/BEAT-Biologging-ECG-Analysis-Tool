@@ -6,7 +6,8 @@
 #   Deployment (Setup) | Tag on/off times (Deployment overview) | Filter |
 #   Automatic detection | Review | Extreme beats
 # A tab is greyed out until the earlier steps are done. The project folder
-# button and the ⚙ menu (Light / Dark / Match my computer) sit top right.
+# button, the version / "Check for updates" button and the ⚙ menu (Light /
+# Dark / Match my computer) sit top right.
 # =============================================================================
 
 import os
@@ -22,6 +23,7 @@ from PySide6.QtWidgets import (QCheckBox, QDialog, QDialogButtonBox, QFormLayout
                                QTabWidget, QToolButton, QWidget)
 
 from beat import __version__, preferences, theme
+from beat.updates import UpdateChecker
 from beat.core.importing import import_data, raw_newer_than_copy
 from beat.core.sheets import (SETUP_STEPS, read_settings_sheet, species_hr_bounds,
                               species_starting_values, write_settings_sheet)
@@ -122,6 +124,14 @@ class MainWindow(QMainWindow):
         self._show_project_folder()
         self.setup.project_changed.connect(self._show_project_folder)
 
+        # The version and "Check for updates" (beat/updates.py)
+        self.update_btn = QPushButton(f"v{__version__}  ·  Check for updates")
+        self.update_btn.setToolTip("Looks on GitHub for a newer version of BEAT. Goes online only "
+                                   "when you click; nothing is installed.")
+        self.updates = UpdateChecker(self)
+        self.update_btn.clicked.connect(self._check_updates)
+        self.updates.finished.connect(lambda: self.update_btn.setEnabled(True))
+
         gear = QToolButton()
         gear.setText("⚙")
         gear.setStyleSheet("font-size: 16px;")
@@ -136,6 +146,7 @@ class MainWindow(QMainWindow):
         row = QHBoxLayout(corner)
         row.setContentsMargins(0, 0, 4, 0)
         row.addWidget(self.folder_btn)
+        row.addWidget(self.update_btn)
         row.addWidget(gear)
         self.tabs.setCornerWidget(corner, Qt.TopRightCorner)
 
@@ -380,6 +391,11 @@ class MainWindow(QMainWindow):
         folder = self.setup.project_dir
         self.folder_btn.setText(f"📁  Project folder: {folder}" if folder
                                 else "📁  Choose project folder…")
+
+    def _check_updates(self):
+        """The version button: greyed out until GitHub has answered."""
+        self.update_btn.setEnabled(False)
+        self.updates.check()
 
     def _fill_gear_menu(self):
         """The ⚙ menu: Light / Dark / Match my computer (remembered)."""

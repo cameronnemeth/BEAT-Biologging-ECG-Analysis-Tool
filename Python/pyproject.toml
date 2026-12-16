@@ -15,7 +15,7 @@
 
 [project]
 name = "beat"
-version = "6.0.0"
+version = "6.1.0"
 description = "BEAT: Biologging ECG Analysis Tool. Semi-automated R-wave detection and interactive review for ECG tag data."
 authors = [{ name = "Cameron Nemeth", email = "ncnemeth@hawaii.edu" }]
 requires-python = ">=3.10"        # oldest Python version BEAT will run on

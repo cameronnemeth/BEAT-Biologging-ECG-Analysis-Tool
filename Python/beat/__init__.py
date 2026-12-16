@@ -9,4 +9,4 @@
 #   main.py, main_window.py, core/ (maths and files), tabs/ (one file per tab)
 # =============================================================================
 
-__version__ = "6.0.0"   # keep the same as "version" in pyproject.toml
+__version__ = "6.1.0"   # keep the same as "version" in pyproject.toml

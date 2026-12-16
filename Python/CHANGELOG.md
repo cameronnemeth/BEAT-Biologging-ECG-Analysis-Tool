@@ -5,7 +5,34 @@ app converted from MATLAB BEAT v5.0. Its results match v5.0's exactly
 (same filter, same automatic detection, same sheets) unless listed below
 under "Changed from MATLAB v5.0". Newest first; dates are day-month-year.
 
-## [6.0.0] – in development
+## [6.1.0] – 16-12-2026
+
+Filtering, automatic detection and the sheets are unchanged from 6.0.0.
+
+### New
+- **Heart rate labels**: tick **Show HR labels** in Preferences (Review and
+  Extreme beats) to show the heart rate above every beat, in the beat's
+  colour. x's have none. Crowded labels stack up to three rows; those that
+  still do not fit are hidden until you zoom in. Off to start with.
+- **Show hover labels** (Preferences): untick to hide the heart rate and RR
+  interval shown when hovering over a marker. Comments still show.
+- **Extreme beats: Red / Green / Both** chooses which of the extreme beats
+  Previous / Next go to. The cut-offs stay those of all beats, and every
+  beat stays on the plot. Back to Both each time a deployment opens.
+- **Uncertain** tab (beside Arrhythmias): steps through every uncertain
+  (green) beat.
+- **Previous / Next loop round** at the last / first beat of a list. A popup
+  asks the first time.
+- **Check for updates**: the button at the top right shows your version and
+  looks for a newer one on GitHub. BEAT goes online only when you click it,
+  and never installs anything itself.
+
+### Changed
+- Green beats are now called "uncertain" in the app (was "possible"). The
+  sheets keep their column names (`NumPossibleBeats`).
+- Shorter notes in the Extreme beats panel, so it fits smaller windows.
+
+## [6.0.0] – 13-12-2026
 
 ### Same as MATLAB v5.0 (checked)
 - Filtering: identical to MATLAB's filtfilt (all four reference deployments).

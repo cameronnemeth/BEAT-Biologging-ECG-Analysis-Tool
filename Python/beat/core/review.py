@@ -7,7 +7,7 @@
 #
 # A review is a list of beats, each with:
 #   time        - seconds (on the recording's own clock)
-#   certainty   - 1 = certain (red), 2 = possible (green)
+#   certainty   - 1 = certain (red), 2 = uncertain (green; "possible" in v5.0)
 #   no_prior    - True = x: no known beat before it (RR and heart rate NaN)
 #   arrhythmia  - True = orange: out of the normal rhythm (always certain)
 #   comment     - text ('' = none)
@@ -220,12 +220,21 @@ def extreme_cutoffs(hr, in_range, mode, pct, num):
     return float(v[n_each - 1]), float(v[-n_each])
 
 
-def extreme_flags(beats, low, high, in_range, arr_only=False):
-    """(which beats are flagged, number slow, number fast). With arr_only,
-    every arrhythmia in range instead (all counted as 'slow')."""
-    if arr_only:
+def extreme_flags(beats, low, high, in_range, which="extreme", certainty=None):
+    """(which beats are flagged, number slow, number fast).
+    which = "extreme": the slowest and fastest beats; certainty = 1 or 2
+      keeps only the red (certain) or green (uncertain) ones among them (the
+      cut-offs stay those of all beats);
+    which = "arrhythmia" / "uncertain": every gold circle or x / every green
+      circle in range instead (all counted as 'slow')."""
+    if which == "arrhythmia":
         flag = beats.arrhythmia & in_range
         return flag, int(flag.sum()), 0
+    if which == "uncertain":                      # as the green count (Beats.counts)
+        flag = (beats.certainty == 2) & ~beats.no_prior & ~beats.arrhythmia & in_range
+        return flag, int(flag.sum()), 0
+    if certainty is not None:
+        in_range = in_range & (beats.certainty == certainty)
     hr = extreme_heart_rates(beats)
     with np.errstate(invalid="ignore"):
         slow = (hr <= low) & in_range

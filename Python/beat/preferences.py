@@ -64,6 +64,8 @@ REVIEW_PREF_DEFAULTS = {
     "clickTolerancePx": 8,      # how close (pixels) a click must be to a marker
     "markerGapPct": 5,          # gap between a peak and its marker (% of visible height)
     "reviewWindowS": 20,        # length of the first view when a review opens (s)
+    "hrLabels": 0,              # heart rate written above every beat (1 = on, 0 = off)
+    "hoverLabels": 1,           # heart rate and RR interval when hovering (1 = on, 0 = off)
 }
 
 
